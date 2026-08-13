@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Universe AI — Control Panel</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --bg2: #11161f;
+    --panel: #161d29;
+    --panel2: #1b2331;
+    --border: #232d3f;
+    --border2: #2c3a52;
+    --text: #d7e2f0;
+    --muted: #7d8ba1;
+    --accent: #22d3ee;
+    --accent2: #38bdf8;
+    --green: #34d399;
+    --red: #f87171;
+    --amber: #fbbf24;
+    --font: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+    --mono: "Cascadia Mono", Consolas, monospace;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* ===== Title bar ===== */
+  .titlebar {
+    background: linear-gradient(180deg, #1a2332, #131a26);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px;
+    height: 44px;
+    flex: 0 0 auto;
+  }
+  .titlebar .logo {
+    width: 24px; height: 24px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, var(--accent), #6366f1);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; color: #04121a; font-weight: 800;
+  }
+  .titlebar .app-name { font-weight: 700; font-size: 14px; letter-spacing: .5px; }
+  .titlebar .app-name span { color: var(--accent); }
+  .titlebar .win-btns { margin-left: auto; display: flex; gap: 2px; }
+  .titlebar .win-btns div {
+    width: 42px; height: 30px; display: flex; align-items: center; justify-content: center;
+    color: var(--muted); font-size: 12px; cursor: pointer; border-radius: 4px;
+  }
+  .titlebar .win-btns div:hover { background: var(--panel2); color: var(--text); }
+  .titlebar .win-btns .close:hover { background: #e11d48; color: #fff; }
+
+  .statusbar {
+    display: flex; align-items: center; gap: 16px;
+    padding: 0 14px; height: 34px; flex: 0 0 auto;
+    background: var(--bg2); border-bottom: 1px solid var(--border);
+    font-size: 12px; color: var(--muted);
+  }
+  .statusbar .dot {
+    width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px;
+  }
+  .statusbar .st-green .dot { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  .statusbar .st-amber .dot { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+  .statusbar .st-red .dot { background: var(--red); box-shadow: 0 0 6px var(--red); }
+  .statusbar .spacer { margin-left: auto; }
+  .statusbar .live { color: var(--green); font-weight: 600; }
+
+  /* ===== Tabs ===== */
+  .tabs {
+    display: flex; gap: 4px; padding: 0 14px; flex: 0 0 auto;
+    background: var(--bg2); border-bottom: 1px solid var(--border);
+  }
+  .tab {
+    padding: 10px 18px; cursor: pointer; color: var(--muted);
+    font-weight: 600; font-size: 13px; border-bottom: 2px solid transparent;
+    display: flex; align-items: center; gap: 8px; user-select: none;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab .t-icon { font-size: 14px; }
+
+  /* ===== Main layout ===== */
+  .main {
+    flex: 1 1 auto; overflow: hidden; display: flex; flex-direction: column;
+  }
+  .tabpage { display: none; flex: 1 1 auto; overflow: auto; padding: 16px; }
+  .tabpage.active { display: flex; gap: 16px; }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px; flex: 1 1 0;
+  }
+  .card h3 {
+    font-size: 11px; letter-spacing: 1.2px; text-transform: uppercase;
+    color: var(--accent); margin-bottom: 12px; display: flex; align-items: center; gap: 8px;
+  }
+  .card h3::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
+  .controls { display: flex; flex-direction: column; gap: 14px; min-width: 340px; max-width: 460px; flex: 0 0 360px; }
+
+  /* ===== Rows ===== */
+  .row { display: flex; align-items: center; gap: 12px; }
+  .row .label { flex: 1; }
+  .row .label .name { font-weight: 600; font-size: 13px; }
+  .row .label .hint { color: var(--muted); font-size: 11px; margin-top: 2px; }
+
+  /* Toggle switch */
+  .switch { position: relative; width: 40px; height: 22px; flex: 0 0 auto; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch .slider {
+    position: absolute; inset: 0; background: var(--border2);
+    border-radius: 22px; cursor: pointer; transition: .15s;
+  }
+  .switch .slider::before {
+    content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px;
+    background: #aab6c8; border-radius: 50%; transition: .15s;
+  }
+  .switch input:checked + .slider { background: var(--green); }
+  .switch input:checked + .slider::before { transform: translateX(18px); background: #04161c; }
+  .switch.big { width: 48px; height: 26px; }
+  .switch.big .slider::before { width: 20px; height: 20px; }
+  .switch.big input:checked + .slider::before { transform: translateX(22px); }
+
+  /* Slider */
+  .slider-row { display: flex; align-items: center; gap: 12px; }
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none; flex: 1; height: 4px;
+    background: var(--border2); border-radius: 4px; outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 14px; height: 14px;
+    background: var(--accent); border-radius: 50%; cursor: pointer;
+    box-shadow: 0 0 8px rgba(34,211,238,.6);
+  }
+  input[type="range"].green::-webkit-slider-thumb { background: var(--green); box-shadow: 0 0 8px rgba(52,211,153,.6); }
+  input[type="range"].amber::-webkit-slider-thumb { background: var(--amber); box-shadow: 0 0 8px rgba(251,191,36,.6); }
+  .svalue {
+    min-width: 48px; text-align: right; font-family: var(--mono);
+    font-size: 12px; color: var(--text); background: var(--bg2);
+    border: 1px solid var(--border); border-radius: 5px; padding: 3px 6px;
+  }
+  .slider-ticks { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); padding: 0 60px 0 0; }
+
+  /* Segmented control */
+  .seg { display: flex; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 3px; gap: 3px; }
+  .seg div {
+    flex: 1; text-align: center; padding: 6px 8px; border-radius: 6px;
+    color: var(--muted); font-size: 12px; cursor: pointer; font-weight: 600;
+  }
+  .seg div.on { background: var(--accent); color: #04121a; }
+
+  /* Buttons */
+  .btn {
+    border: none; border-radius: 8px; padding: 10px 14px; font-weight: 700;
+    font-size: 13px; cursor: pointer; font-family: var(--font);
+  }
+  .btn.primary { background: linear-gradient(135deg, var(--green), #10b981); color: #03130d; }
+  .btn.danger { background: linear-gradient(135deg, var(--red), #ef4444); color: #1a0509; }
+  .btn.ghost { background: var(--panel2); color: var(--text); border: 1px solid var(--border2); }
+  .btn.full { width: 100%; }
+  .btn:active { transform: translateY(1px); }
+
+  /* ===== Preview pane ===== */
+  .preview-card { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
+  .preview-card h3 { margin-bottom: 8px; }
+  .preview-wrap {
+    position: relative; flex: 1 1 auto; background: #05070b; border: 1px solid var(--border);
+    border-radius: 8px; overflow: hidden; min-height: 380px;
+    background-image:
+      linear-gradient(rgba(34,211,238,.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(34,211,238,.05) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+  .preview-wrap canvas { width: 100%; height: 100%; display: block; }
+
+  .preview-info {
+    position: absolute; top: 10px; left: 10px; display: flex; gap: 8px; z-index: 5;
+  }
+  .badge {
+    background: rgba(13,17,23,.85); border: 1px solid var(--border2);
+    padding: 3px 8px; border-radius: 5px; font-size: 11px; font-family: var(--mono); color: var(--text);
+  }
+  .badge.green { color: var(--green); border-color: rgba(52,211,153,.4); }
+  .badge.amber { color: var(--amber); border-color: rgba(251,191,36,.4); }
+
+  .preview-meta {
+    position: absolute; bottom: 10px; left: 10px; right: 10px; z-index: 5;
+    display: flex; justify-content: space-between; font-size: 11px; color: var(--muted);
+    font-family: var(--mono); background: rgba(13,17,23,.7); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 10px;
+  }
+  .preview-meta b { color: var(--text); font-weight: 600; }
+
+  /* FOV overlay ring + crosshair (drawn over preview) */
+  .fov-ring {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    border: 1px dashed rgba(34,211,238,.55); border-radius: 50%; pointer-events: none; z-index: 4;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.35);
+  }
+  .fov-sq {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    border: 1px solid rgba(52,211,153,.35); pointer-events: none; z-index: 3;
+  }
+  .crosshair {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    width: 26px; height: 26px; pointer-events: none; z-index: 6;
+  }
+  .crosshair::before, .crosshair::after {
+    content: ""; position: absolute; background: var(--accent);
+  }
+  .crosshair::before { width: 2px; height: 100%; left: 12px; top: 0; box-shadow: 0 0 4px rgba(34,211,238,.8); }
+  .crosshair::after { height: 2px; width: 100%; top: 12px; left: 0; box-shadow: 0 0 4px rgba(34,211,238,.8); }
+
+  .target-box {
+    position: absolute; border: 2px solid var(--accent); border-radius: 2px; z-index: 4;
+    box-shadow: 0 0 6px rgba(34,211,238,.5);
+  }
+  .target-box .tag {
+    position: absolute; top: -18px; left: -2px; background: var(--accent); color: #04121a;
+    font-size: 10px; font-weight: 700; font-family: var(--mono); padding: 1px 5px; border-radius: 3px;
+  }
+  .target-box.locked { border-color: var(--red); box-shadow: 0 0 10px rgba(248,113,113,.6); }
+  .target-box.locked .tag { background: var(--red); color: #1a0509; }
+
+  .tracer {
+    position: absolute; height: 2px; transform-origin: left center; background: var(--amber);
+    box-shadow: 0 0 6px rgba(251,191,36,.7); z-index: 5;
+  }
+
+  /* ===== Settings table rows ===== */
+  .set-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .set-row:last-child { border-bottom: none; }
+  .set-row .label { flex: 1; }
+  .set-row .label .name { font-weight: 600; }
+  .set-row .label .hint { color: var(--muted); font-size: 11px; margin-top: 2px; }
+
+  select {
+    background: var(--bg2); color: var(--text); border: 1px solid var(--border2);
+    border-radius: 7px; padding: 7px 10px; font-size: 12px; font-family: var(--font);
+    min-width: 230px; outline: none;
+  }
+  select:focus { border-color: var(--accent); }
+
+  .key-combo {
+    font-family: var(--mono); background: var(--bg2); border: 1px solid var(--border2);
+    border-radius: 5px; padding: 3px 8px; font-size: 11px; color: var(--text);
+  }
+  .muted { color: var(--muted); }
+
+  .col { display: flex; flex-direction: column; gap: 16px; flex: 1 1 0; }
+  .col.two { flex: 0 0 52%; }
+
+  .divider { height: 1px; background: var(--border); margin: 6px 0; }
+
+  .footnote { font-size: 11px; color: var(--muted); line-height: 1.6; }
+  .footnote code {
+    background: var(--bg2); border: 1px solid var(--border); border-radius: 4px;
+    padding: 1px 5px; font-family: var(--mono); color: var(--accent); font-size: 10px;
+  }
+
+  ::-webkit-scrollbar { width: 10px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 6px; }
+  ::-webkit-scrollbar-thumb:hover { background: #3a4a63; }
+</style>
+</head>
+<body>
+
+  <!-- Title bar -->
+  <div class="titlebar">
+    <div class="logo">UA</div>
+    <div class="app-name">UNIVERSE <span>AI</span> — Control Panel</div>
+    <div class="win-btns">
+      <div>—</div><div>▢</div><div class="close">✕</div>
+    </div>
+  </div>
+
+  <!-- Status bar -->
+  <div class="statusbar">
+    <span class="st-green"><span class="dot"></span>Tracking <b class="live">ON</b></span>
+    <span class="st-green"><span class="dot"></span>Capture (OBS Game Capture) <b class="live">&lt;1ms</b></span>
+    <span class="st-green"><span class="dot"></span>TensorRT Engine Loaded</span>
+    <span class="st-amber"><span class="dot"></span>Target Locked</span>
+    <span class="spacer"></span>
+    <span>FPS <b style="color:var(--text)">239</b> · Latency <b style="color:var(--text)">4.3ms</b> · 640×640</span>
+  </div>
+
+  <!-- Tabs -->
+  <div class="tabs">
+    <div class="tab active" data-tab="aim"><span class="t-icon">🎯</span> AIM</div>
+    <div class="tab" data-tab="visuals"><span class="t-icon">👁️</span> VISUALS</div>
+    <div class="tab" data-tab="settings"><span class="t-icon">⚙️</span> SETTINGS</div>
+  </div>
+
+  <!-- ================= AIM TAB ================= -->
+  <div class="tabpage active" id="tab-aim">
+    <div class="controls">
+      <!-- Master switch -->
+      <div class="card">
+        <h3>Main Control</h3>
+        <div class="row">
+          <div class="label">
+            <div class="name">Enable Tracking</div>
+            <div class="hint">Master aim-assist switch</div>
+          </div>
+          <label class="switch big"><input type="checkbox" checked><span class="slider"></span></label>
+        </div>
+      </div>
+
+      <!-- Aim settings -->
+      <div class="card">
+        <h3>Aim Settings</h3>
+
+        <div class="row">
+          <div class="label">
+            <div class="name">FOV Size</div>
+            <div class="hint">Radius of tracking zone around crosshair</div>
+          </div>
+        </div>
+        <div class="slider-row">
+          <input type="range" min="20" max="640" value="240" class="accent">
+          <div class="svalue">240 px</div>
+        </div>
+
+        <div class="row">
+          <div class="label">
+            <div class="name">Tracking Speed</div>
+            <div class="hint">How fast the mouse converges on target</div>
+          </div>
+        </div>
+        <div class="slider-row">
+          <input type="range" min="0" max="100" value="68" class="green">
+          <div class="svalue">68%</div>
+        </div>
+
+        <div class="row">
+          <div class="label">
+            <div class="name">Tracking Speed Damp</div>
+            <div class="hint">Reduces speed near / on overshoot</div>
+          </div>
+        </div>
+        <div class="slider-row">
+          <input type="range" min="0" max="100" value="42" class="amber">
+          <div class="svalue">42%</div>
+        </div>
+
+        <div class="row">
+          <div class="label">
+            <div class="name">AI Confidence Threshold</div>
+            <div class="hint">Minimum detection confidence</div>
+          </div>
+        </div>
+        <div class="slider-row">
+          <input type="range" min="0" max="100" value="55" class="accent">
+          <div class="svalue">0.55</div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="row">
+          <div class="label">
+            <div class="name">Show Screen Capture</div>
+            <div class="hint">Display live OBS capture feed</div>
+          </div>
+          <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+        </div>
+
+        <div class="row">
+          <div class="label">
+            <div class="name">VSync Sync</div>
+            <div class="hint">Align aim updates with frame refresh</div>
+          </div>
+          <label class="switch"><input type="checkbox"><span class="slider"></span></label>
+        </div>
+      </div>
+
+      <!-- Trigger -->
+      <div class="card">
+        <h3>Trigger Key</h3>
+        <div class="row">
+          <div class="label">
+            <div class="name">Hold-to-Activate</div>
+            <div class="hint">Tracking only while key is held</div>
+          </div>
+          <span class="key-combo">SHIFT</span>
+        </div>
+        <div class="divider"></div>
+        <button class="btn danger full">STOP / EXIT AI</button>
+      </div>
+    </div>
+
+    <!-- Preview pane -->
+    <div class="preview-card card">
+      <h3>Live Capture Preview</h3>
+      <div class="preview-wrap">
+        <div class="preview-info">
+          <span class="badge green">● REC 1920×1080 → 640×640</span>
+          <span class="badge amber">FOV 240px</span>
+        </div>
+
+        <!-- Simulated enemy with boxes -->
+        <div class="target-box" style="left:46%; top:34%; width:74px; height:148px;">
+          <span class="tag">ENEMY 0.94</span>
+        </div>
+        <div class="target-box locked" style="left:56%; top:42%; width:66px; height:132px;">
+          <span class="tag">ENEMY 0.89 ★ TARGET</span>
+        </div>
+        <div class="target-box" style="left:30%; top:48%; width:60px; height:120px;">
+          <span class="tag">ENEMY 0.78</span>
+        </div>
+        <div class="target-box" style="left:68%; top:60%; width:52px; height:104px;">
+          <span class="tag">ENEMY 0.66</span>
+        </div>
+
+        <!-- Debug overlay points (what the AI sees) -->
+        <div style="position:absolute; z-index:4;">
+          <span style="position:absolute; left:calc(46% + 37px); top:calc(34% + 74px); width:4px; height:4px; background:#22d3ee; border-radius:50%; box-shadow:0 0 4px #22d3ee;"></span>
+          <span style="position:absolute; left:calc(56% + 33px); top:calc(42% + 66px); width:4px; height:4px; background:#22d3ee; border-radius:50%; box-shadow:0 0 4px #22d3ee;"></span>
+          <span style="position:absolute; left:calc(30% + 30px); top:calc(48% + 60px); width:4px; height:4px; background:#22d3ee; border-radius:50%; box-shadow:0 0 4px #22d3ee;"></span>
+        </div>
+
+        <!-- Tracer line from crosshair to locked target -->
+        <div class="tracer" style="left:calc(50% + 0px); top:calc(50% + 0px); width:calc(6% + 40px); transform:rotate(-15deg);"></div>
+
+        <!-- FOV overlays -->
+        <div class="fov-ring" style="width:200px; height:200px;"></div>
+        <div class="fov-sq" style="width:240px; height:240px;"></div>
+        <div class="crosshair"></div>
+
+        <div class="preview-meta">
+          <span>Capture <b>&lt;1ms</b> · Preprocess <b>0.4ms</b> · Infer <b>2.3ms</b> · Post <b>0.3ms</b></span>
+          <span>Detections: <b style="color:var(--accent)">4</b> · Targets: <b style="color:var(--red)">1</b></span>
+          <span>Damp: <b>active</b></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= VISUALS TAB ================= -->
+  <div class="tabpage" id="tab-visuals">
+    <div class="controls">
+      <div class="card">
+        <h3>Overlay Options</h3>
+        <div class="row">
+          <div class="label">
+            <div class="name">Debug Overlay on Capture</div>
+            <div class="hint">Show what the AI sees (boxes + keypoints)</div>
+          </div>
+          <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+        </div>
+        <div class="row">
+          <div class="label">
+            <div class="name">Tracer Lines</div>
+            <div class="hint">Draw line from crosshair to locked target</div>
+          </div>
+          <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+        </div>
+        <div class="row">
+          <div class="label">
+            <div class="name">Draw Target Boxes</div>
+            <div class="hint">Bounding boxes from model output</div>
+          </div>
+          <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+        </div>
+        <div class="row">
+          <div class="label">
+            <div class="name">Draw FOV Ring</div>
+            <div class="hint">Show the tracking zone circle</div>
+          </div>
+          <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Colors</h3>
+        <div class="row">
+          <div class="label"><div class="name">Box Color</div></div>
+          <span style="width:20px;height:20px;border-radius:4px;background:#22d3ee;border:1px solid #fff2;"></span>
+          <span class="key-combo">#22D3EE</span>
+        </div>
+        <div class="row">
+          <div class="label"><div class="name">Locked Target Color</div></div>
+          <span style="width:20px;height:20px;border-radius:4px;background:#f87171;border:1px solid #fff2;"></span>
+          <span class="key-combo">#F87171</span>
+        </div>
+        <div class="row">
+          <div class="label"><div class="name">Tracer Color</div></div>
+          <span style="width:20px;height:20px;border-radius:4px;background:#fbbf24;border:1px solid #fff2;"></span>
+          <span class="key-combo">#FBBF24</span>
+        </div>
+        <div class="row">
+          <div class="label"><div class="name">Overlay Opacity</div></div>
+        </div>
+        <div class="slider-row">
+          <input type="range" min="0" max="100" value="85" class="accent">
+          <div class="svalue">85%</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="preview-card card">
+      <h3>Overlay Preview</h3>
+      <div class="preview-wrap">
+        <div class="preview-info">
+          <span class="badge green">● Debug overlay enabled</span>
+        </div>
+        <div class="target-box" style="left:46%; top:34%; width:74px; height:148px;"><span class="tag">ENEMY 0.94</span></div>
+        <div class="target-box locked" style="left:56%; top:42%; width:66px; height:132px;"><span class="tag">ENEMY 0.89 ★ TARGET</span></div>
+        <div class="target-box" style="left:30%; top:48%; width:60px; height:120px;"><span class="tag">ENEMY 0.78</span></div>
+        <div class="tracer" style="left:calc(50% + 0px); top:calc(50% + 0px); width:calc(6% + 40px); transform:rotate(-15deg);"></div>
+        <div class="fov-ring" style="width:200px; height:200px;"></div>
+        <div class="crosshair"></div>
+        <div class="preview-meta">
+          <span>Overlay drawn in <b>0.08ms</b> · Z-order: boxes &gt; tracer &gt; ring</span>
+          <span>1/1 overlay targets locked</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= SETTINGS TAB ================= -->
+  <div class="tabpage" id="tab-settings">
+    <div class="controls">
+      <div class="card">
+        <h3>Performance</h3>
+        <div class="set-row">
+          <div class="label"><div class="name">Screen Capture Method</div><div class="hint">OBS Game Capture hook is fastest (&lt;1ms)</div></div>
+          <select>
+            <option>OBS Game Capture (hook) — fastest</option>
+            <option>DXGI Desktop Duplication</option>
+            <option>NVENC Capture</option>
+            <option>BitBlt (legacy)</option>
+          </select>
+        </div>
+        <div class="set-row">
+          <div class="label"><div class="name">VSync</div><div class="hint">Align with display refresh</div></div>
+          <label class="switch"><input type="checkbox"><span class="slider"></span></label>
+        </div>
+        <div class="set-row">
+          <div class="label"><div class="name">FPS Cap</div><div class="hint">Limit the control-loop rate</div></div>
+          <select>
+            <option>Unlimited</option>
+            <option>240 FPS</option>
+            <option selected>144 FPS</option>
+            <option>120 FPS</option>
+            <option>60 FPS</option>
+            <option>30 FPS</option>
+          </select>
+        </div>
+        <div class="set-row">
+          <div class="label"><div class="name">Inference Backend</div><div class="hint">Engine used for detection</div></div>
+          <select>
+            <option selected>TensorRT (FP16)</option>
+            <option>ONNX Runtime (CUDA)</option>
+            <option>ONNX Runtime (CPU)</option>
+          </select>
+        </div>
+        <div class="set-row">
+          <div class="label"><div class="name">Model File</div><div class="hint">Serialized TRT engine / ONNX</div></div>
+          <select>
+            <option selected>best.engine</option>
+            <option>best.fp16.onnx</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Game Integration</h3>
+        <div class="set-row">
+          <div class="label"><div class="name">Auto Game Detection</div><div class="hint">Find target game window automatically</div></div>
+          <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+        </div>
+        <div class="set-row">
+          <div class="label"><div class="name">DLL Hooking Optimizations</div><div class="hint">In-process hook for zero-copy frames</div></div>
+          <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+        </div>
+        <div class="set-row">
+          <div class="label"><div class="name">Target Window</div><div class="hint">Detected / manual selection</div></div>
+          <select>
+            <option selected>Auto-detected: game.exe</option>
+            <option>Manual pick…</option>
+          </select>
+        </div>
+        <div class="set-row">
+          <div class="label"><div class="name">Mouse Input</div><div class="hint">Driver-level relative movement</div></div>
+          <select>
+            <option selected>Interception driver (relative)</option>
+            <option>SendInput (fallback)</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="card">
+        <h3>Actions</h3>
+        <div class="row" style="margin-bottom:12px;">
+          <button class="btn ghost" style="flex:1;">Reload Model</button>
+          <button class="btn ghost" style="flex:1;">Re-attach Hook</button>
+        </div>
+        <button class="btn danger full">EXIT AI — SHUTDOWN PIPELINE</button>
+      </div>
+
+      <div class="card">
+        <h3>About / Architecture</h3>
+        <div class="footnote">
+          <b>Pipeline (sequential v1):</b> Capture (OBS hook) → Preprocess → TensorRT infer → Postprocess (NMS) → Interception move.<br><br>
+          <code>game_capture.h</code> — OBS-style hook, &lt;1ms capture.<br>
+          <code>IInferenceEngine</code> — backend abstraction (TensorRT / ONNX Runtime).<br>
+          <code>InterceptionInput</code> — relative mouse moves via driver.<br><br>
+          <b>Stack:</b> C++20 · MSVC v143 · x64 · CMake · TensorRT FP16 · best.engine (YOLO export @256px).
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.tabpage').forEach(p => p.classList.remove('active'));
+        tab.classList.add('active');
+        document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
+      });
+    });
+  </script>
+
+</body>
+</html>

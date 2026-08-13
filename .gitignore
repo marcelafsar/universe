@@ -1,0 +1,40 @@
+# Generated build output
+/build/
+/*.obj
+/*.pdb
+/*.ilk
+
+# Local runtime state
+config.json
+imgui.ini
+logs/
+*.log
+
+# Download/extraction caches (required vendored source/runtime files remain tracked)
+/third_party/downloads/
+/third_party/onnxruntime/
+
+# DirectML platforms not used by this Windows x64 project
+/third_party/directml/bin/arm-win/
+/third_party/directml/bin/arm64-win/
+/third_party/directml/bin/arm64ec-win/
+/third_party/directml/bin/x86-win/
+/third_party/directml/bin/x64-linux/
+/third_party/directml/bin/x64-xbox-*/
+/third_party/directml/bin/**/*.pdb
+/third_party/directml/lib/arm-win/
+/third_party/directml/lib/arm64-win/
+/third_party/directml/lib/arm64ec-win/
+/third_party/directml/lib/x86-win/
+
+# ONNX Runtime platforms not used by this Windows x64 build
+/third_party/onnxruntime-directml/runtimes/win-arm64/
+
+# IDE/OS metadata
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+Thumbs.db
+.DS_Store

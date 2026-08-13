@@ -1,0 +1,246 @@
+cmake_minimum_required(VERSION 3.24)
+
+project(UniverseAi
+    VERSION 1.0.0
+    DESCRIPTION "Universe AI - object detection vision assist"
+    LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    add_compile_options(/W4 /permissive- /utf-8)
+    add_compile_options(/EHsc)
+endif()
+
+set(UA_THIRD_PARTY ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+
+# ============================================================
+# Options
+# ============================================================
+option(UA_USE_TENSORRT "Build TensorRT inference backend (requires TensorRT SDK)" OFF)
+option(UA_USE_CUDA_EP "Enable ONNX Runtime CUDA execution provider" OFF)
+option(UA_USE_DIRECTML "Use ONNX Runtime DirectML GPU execution on Windows" ON)
+
+# ============================================================
+# ImGui
+# ============================================================
+set(IMGUI_DIR ${UA_THIRD_PARTY}/imgui)
+add_library(ua_imgui STATIC
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/imgui_impl_win32.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/imgui_impl_dx11.cpp
+)
+target_include_directories(ua_imgui PUBLIC ${IMGUI_DIR})
+target_compile_definitions(ua_imgui PRIVATE IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
+if(MSVC)
+    target_compile_options(ua_imgui PRIVATE /W3)
+endif()
+
+# ============================================================
+# nlohmann json
+# ============================================================
+add_library(ua_json INTERFACE)
+target_include_directories(ua_json INTERFACE ${UA_THIRD_PARTY})
+
+# ============================================================
+# Interception (header only, dll loaded at runtime)
+# ============================================================
+add_library(ua_interception INTERFACE)
+target_include_directories(ua_interception INTERFACE ${UA_THIRD_PARTY}/interception)
+
+# ============================================================
+# KeyAuth API 1.3 (official C++ SDK)
+# ============================================================
+set(KEYAUTH_DIR ${UA_THIRD_PARTY}/keyauth)
+add_library(ua_keyauth STATIC
+    ${KEYAUTH_DIR}/auth.cpp
+    ${KEYAUTH_DIR}/utils.cpp
+    ${KEYAUTH_DIR}/QRCode/pingout.cpp
+    ${KEYAUTH_DIR}/QRCode/qr.png.cpp
+    ${KEYAUTH_DIR}/QRCode/qrcode.cpp
+)
+target_include_directories(ua_keyauth PUBLIC
+    ${KEYAUTH_DIR}
+    ${KEYAUTH_DIR}/curl
+    ${KEYAUTH_DIR}/libsodium
+    ${KEYAUTH_DIR}/nlohmann)
+target_compile_definitions(ua_keyauth PRIVATE
+    CURL_STATICLIB SODIUM_STATIC _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(ua_keyauth PUBLIC
+    ${KEYAUTH_DIR}/curl/libcurl.lib
+    ${KEYAUTH_DIR}/curl/zlib.lib
+    ${KEYAUTH_DIR}/libsodium/libsodium.lib
+    advapi32 normaliz wldap32 crypt32 ws2_32 winhttp
+    rpcrt4 httpapi psapi wintrust dnsapi bcrypt)
+if(MSVC)
+    target_compile_options(ua_keyauth PRIVATE /W1 /bigobj)
+endif()
+
+# ============================================================
+# ONNX Runtime
+# ============================================================
+add_library(ua_onnxruntime INTERFACE)
+if(WIN32 AND UA_USE_DIRECTML AND EXISTS "${UA_THIRD_PARTY}/onnxruntime-directml/build/native/include/dml_provider_factory.h")
+    set(UA_ORT_INCLUDE ${UA_THIRD_PARTY}/onnxruntime-directml/build/native/include)
+    set(UA_ORT_NATIVE ${UA_THIRD_PARTY}/onnxruntime-directml/runtimes/win-x64/native)
+    target_include_directories(ua_onnxruntime INTERFACE
+        ${UA_ORT_INCLUDE}
+        ${UA_THIRD_PARTY}/directml/include)
+    target_link_libraries(ua_onnxruntime INTERFACE ${UA_ORT_NATIVE}/onnxruntime.lib)
+    target_compile_definitions(ua_onnxruntime INTERFACE UA_ORT_DIRECTML=1)
+    message(STATUS "ONNX Runtime DirectML GPU backend enabled")
+else()
+    set(UA_ORT_NATIVE ${UA_THIRD_PARTY}/onnxruntime/bin)
+    target_include_directories(ua_onnxruntime INTERFACE ${UA_THIRD_PARTY}/onnxruntime/include)
+    target_link_libraries(ua_onnxruntime INTERFACE ${UA_THIRD_PARTY}/onnxruntime/lib/onnxruntime.lib)
+endif()
+target_compile_definitions(ua_onnxruntime INTERFACE UA_HAVE_ONNX_RUNTIME=1)
+if(UA_USE_CUDA_EP)
+    target_compile_definitions(ua_onnxruntime INTERFACE UA_ORT_CUDA_EP=1)
+endif()
+
+# ============================================================
+# TensorRT (optional)
+# ============================================================
+if(UA_USE_TENSORRT)
+    find_path(UA_TRT_INCLUDE nvinfer.h
+        PATHS ${UA_THIRD_PARTY}/tensorrt/include
+              ${UA_TRT_ROOT}/include
+        NO_DEFAULT_PATH)
+    find_library(UA_TRT_LIB nvinfer
+        PATHS ${UA_THIRD_PARTY}/tensorrt/lib
+              ${UA_TRT_ROOT}/lib
+        NO_DEFAULT_PATH)
+    if(UA_TRT_INCLUDE AND UA_TRT_LIB)
+        add_library(ua_tensorrt INTERFACE)
+        target_include_directories(ua_tensorrt INTERFACE ${UA_TRT_INCLUDE})
+        target_link_libraries(ua_tensorrt INTERFACE ${UA_TRT_LIB})
+        target_compile_definitions(ua_tensorrt INTERFACE UA_HAVE_TENSORRT=1)
+        message(STATUS "TensorRT backend enabled: ${UA_TRT_INCLUDE}")
+    else()
+        message(WARNING "UA_USE_TENSORRT=ON but TensorRT SDK not found - building without TensorRT")
+        add_library(ua_tensorrt INTERFACE)
+    endif()
+else()
+    add_library(ua_tensorrt INTERFACE)
+endif()
+
+# ============================================================
+# Main executable
+# ============================================================
+add_executable(UniverseAi WIN32
+    src/main.cpp
+
+    src/core/config.h        src/core/config.cpp
+    src/core/logger.h        src/core/logger.cpp
+    src/core/timer.h
+    src/core/detection.h     src/core/detection.cpp
+    src/core/frame.h
+
+    src/capture/icapture.h
+    src/capture/game_capture.h   src/capture/game_capture.cpp
+    src/capture/dxgi_capture.h   src/capture/dxgi_capture.cpp
+    src/capture/capture_factory.h src/capture/capture_factory.cpp
+
+    src/vision/preprocess.h  src/vision/preprocess.cpp
+    src/vision/postprocess.h src/vision/postprocess.cpp
+    src/vision/overlay.h     src/vision/overlay.cpp
+
+    src/inference/iengine.h
+    src/inference/onnx_engine.h   src/inference/onnx_engine.cpp
+    src/inference/tensorrt_engine.h src/inference/tensorrt_engine.cpp
+    src/inference/engine_factory.h src/inference/engine_factory.cpp
+
+    src/input/iinput.h
+    src/input/interception_input.h src/input/interception_input.cpp
+    src/input/input_factory.h      src/input/input_factory.cpp
+
+    src/aim/aim_controller.h  src/aim/aim_controller.cpp
+
+    src/auth/sk_crypt.h
+    src/auth/keyauth_client.h src/auth/keyauth_client.cpp
+
+    src/pipeline/vision_pipeline.h src/pipeline/vision_pipeline.cpp
+
+    src/gui/app.h      src/gui/app.cpp
+    src/gui/ui.h       src/gui/ui.cpp
+)
+
+target_include_directories(UniverseAi PRIVATE src)
+target_link_libraries(UniverseAi PRIVATE
+    ua_imgui
+    ua_json
+    ua_interception
+    ua_keyauth
+    ua_onnxruntime
+    ua_tensorrt
+    d3d11
+    dxgi
+    dcomp
+    dwmapi
+    winmm
+    comdlg32
+)
+
+target_compile_definitions(UniverseAi PRIVATE
+    UNICODE
+    _UNICODE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    UA_APP_VERSION="${PROJECT_VERSION}"
+)
+
+if(MSVC)
+    target_compile_options(UniverseAi PRIVATE /W3)
+endif()
+
+# ============================================================
+# Post-build: copy runtime DLLs next to the exe
+# ============================================================
+add_custom_command(TARGET UniverseAi POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${UA_ORT_NATIVE}/onnxruntime.dll
+        $<TARGET_FILE_DIR:UniverseAi>
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${UA_THIRD_PARTY}/interception/interception.dll
+        $<TARGET_FILE_DIR:UniverseAi>
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${UA_THIRD_PARTY}/models/best.onnx
+        $<TARGET_FILE_DIR:UniverseAi>
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${UA_THIRD_PARTY}/models/best.onnx
+        $<TARGET_FILE_DIR:UniverseAi>/reference-best.onnx
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/refrence/best.fp16.onnx
+        $<TARGET_FILE_DIR:UniverseAi>/reference-best.fp16.onnx
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${UA_THIRD_PARTY}/models/best.engine
+        $<TARGET_FILE_DIR:UniverseAi>
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${IMGUI_DIR}/misc/fonts/Roboto-Medium.ttf
+        $<TARGET_FILE_DIR:UniverseAi>
+)
+
+if(WIN32 AND UA_USE_DIRECTML)
+    add_custom_command(TARGET UniverseAi POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${UA_ORT_NATIVE}/onnxruntime_providers_shared.dll
+            $<TARGET_FILE_DIR:UniverseAi>
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${UA_THIRD_PARTY}/directml/bin/x64-win/DirectML.dll
+            $<TARGET_FILE_DIR:UniverseAi>)
+endif()
+
+# Lightweight regression test for semantic aim zones and direct pixel offsets.
+add_executable(aim_controller_smoke
+    tests/aim_controller_smoke.cpp
+    src/aim/aim_controller.cpp)
+target_include_directories(aim_controller_smoke PRIVATE src)
+target_link_libraries(aim_controller_smoke PRIVATE ua_json)
+target_compile_definitions(aim_controller_smoke PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

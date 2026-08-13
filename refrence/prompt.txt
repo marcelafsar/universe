@@ -1,0 +1,860 @@
+INSTALLER.exe
+File
+install-interception.exe
+File
+First lets talk about the mouse movement capabilities without the screencapture. 
+I uploaded the 2 .exe files they are not harmful or malicious. You can check them yourself i do not know why you would want these though
+
+For this exact C++ object-detection project—capture → ONNX Runtime/TensorRT → detection processing → target coordinates → Interception—you do not need to be an expert C++ programmer before starting.
+
+I’d split what you need into two buckets:
+
+Skills required before starting
+
+You should be reasonably comfortable with these first.
+
+Skill	Level needed	Why
+C++ syntax	Good	Everything is C++
+Functions	Good	Project structure
+Classes / structs	Good	Engines, detections, frames
+Headers / .cpp files	Good	Multi-file project
+References	Good	Passing frames efficiently
+Basic pointers	Good	Native APIs use them
+const	Good	Everywhere in modern C++
+std::vector	Good	Detection lists, buffers
+std::string	Good	Paths/settings
+std::unique_ptr	Basic-good	Engine/backend ownership
+Constructors/destructors	Basic-good	Resource management
+Enums	Basic	Backend selection
+Basic inheritance	Basic	IInferenceEngine
+Debugging in Visual Studio	Basic-good	Extremely important
+Git	Basic	Don't lose working versions
+
+For example, you should understand code around this level:
+
+struct Detection
+{
+    float x;
+    float y;
+    float width;
+    float height;
+    float confidence;
+    int classId;
+};
+
+std::vector<Detection> detections;
+
+And this:
+
+class IInferenceEngine
+{
+public:
+    virtual ~IInferenceEngine() = default;
+
+    virtual bool loadModel(
+        const std::string& path
+    ) = 0;
+};
+
+And why this:
+
+std::unique_ptr<IInferenceEngine> engine;
+
+is different from:
+
+IInferenceEngine* engine;
+
+You don't need to know every detail of C++ memory management, but pointers/references/ownership can't look completely alien.
+
+Skills you can learn while building
+
+This is the much bigger category.
+
+CMake
+
+You don't need CMake expertise beforehand.
+
+Learn:
+
+add_executable()
+add_library()
+target_include_directories()
+target_link_libraries()
+find_package()
+
+as the project needs them.
+
+You don't need to memorize CMake.
+
+DLLs and native libraries
+
+Learn while integrating Interception and ONNX Runtime.
+
+You'll encounter:
+
+.h     → declarations
+.lib   → linker/import library
+.dll   → runtime implementation
+
+You'll eventually understand why something can:
+
+compile ✅
+link ✅
+launch ❌
+
+because Windows can't find a DLL.
+
+That's normal native-development pain. :)
+
+RAII
+
+This is important but something you can develop gradually.
+
+Eventually you want to understand why modern C++ favors:
+
+std::vector<float>
+std::unique_ptr<T>
+std::string
+
+instead of:
+
+float* x = new float[1000000];
+
+with manual:
+
+delete[];
+
+everywhere.
+
+For this project, good resource ownership will matter because you'll be dealing with:
+
+GPU buffers
+model sessions
+CUDA streams
+TensorRT engines
+frame buffers
+Interception contexts
+ONNX Runtime
+
+Definitely learn as you go.
+
+You don't need to understand ONNX Runtime before starting the project.
+
+You mainly need to learn:
+
+Ort::Env
+Ort::SessionOptions
+Ort::Session
+
+input names
+output names
+
+tensor shape
+tensor type
+Ort::Value
+
+session.Run()
+
+Think of it as:
+
+C++ array
+   ↓
+Tensor
+   ↓
+ONNX model
+   ↓
+Tensor
+   ↓
+C++ result
+
+That's the important conceptual model.
+
+Tensor fundamentals
+
+You should learn these fairly early.
+
+For example:
+
+1 × 3 × 640 × 640
+
+means something different from:
+
+1 × 640 × 640 × 3
+
+You'll need to understand:
+
+N = batch
+C = channels
+H = height
+W = width
+
+and layouts such as:
+
+NCHW
+NHWC
+
+This is more important to your project than learning obscure C++ features.
+
+Image preprocessing
+
+Learn while implementing ONNX.
+
+You will probably encounter concepts such as:
+
+resize
+letterboxing
+BGR → RGB
+normalization
+HWC → CHW
+float conversion
+
+You don't need to master computer vision theory.
+
+You mainly need to understand:
+
+raw frame
+   ↓
+format expected by model
+
+because if preprocessing is wrong, the neural network can behave terribly even though inference itself works perfectly.
+
+Object detection output
+
+Another learn-as-you-go area.
+
+You'll eventually need to understand concepts like:
+
+bounding box
+confidence
+class ID
+
+x
+y
+width
+height
+
+and depending on the model:
+
+NMS
+IoU
+confidence threshold
+
+You don't need to learn neural-network mathematics to use an already-trained object detector.
+
+You aren't implementing:
+
+convolution
+backpropagation
+gradient descent
+
+yourself.
+
+You're consuming the model's output.
+
+CUDA
+
+Do not learn CUDA programming first.
+
+Initially:
+
+ONNX Runtime
+    ↓
+CUDA Execution Provider
+
+can handle most CUDA interaction for you.
+
+You mainly need to understand:
+
+CPU memory
+vs
+GPU memory
+
+and that transferring:
+
+CPU → GPU → CPU
+
+has a cost.
+
+Later you may learn:
+
+cudaMalloc
+cudaMemcpy
+cudaStream_t
+CUDA events
+
+if optimization requires them.
+
+TensorRT
+
+Definitely learn after ONNX Runtime works.
+
+I'd strongly avoid trying to learn:
+
+C++
+CMake
+CUDA
+TensorRT
+ONNX
+Interception
+Windows capture
+multithreading
+
+all simultaneously.
+
+That's how you end up debugging seven unknown things at once.
+
+Start:
+
+ONNX Runtime works
+
+then add:
+
+TensorRT
+
+You'll learn concepts like:
+
+Builder
+Network
+Parser
+
+Serialized engine
+
+ICudaEngine
+IExecutionContext
+
+bindings/tensors
+CUDA buffers
+
+FP32
+FP16
+
+as you encounter them.
+
+Multithreading
+
+Learn later.
+
+You don't need this for version 1:
+
+std::thread
+std::jthread
+
+std::mutex
+std::atomic
+
+std::condition_variable
+
+Get:
+
+capture
+↓
+infer
+↓
+process
+
+working sequentially first.
+
+Then optimize it into something more like:
+
+Capture Thread
+      │
+      ▼
+latest frame
+      │
+Inference Thread
+      │
+      ▼
+latest result
+      │
+Control
+
+Trying to debug inference and concurrency simultaneously is misery.
+
+C++ move semantics
+
+Know the basic idea initially.
+
+Master it later.
+
+You should eventually understand why:
+
+Frame frame2 = frame1;
+
+might copy a huge amount of data while:
+
+Frame frame2 = std::move(frame1);
+
+can transfer ownership.
+
+This becomes important with large image buffers.
+
+You do not need to understand every value-category term like:
+
+lvalue
+xvalue
+prvalue
+glvalue
+
+before starting.
+
+C++ occasionally names things like it lost a bet.
+
+Advanced templates
+
+Not required.
+
+You should eventually be able to read:
+
+template<typename T>
+
+because libraries use templates heavily.
+
+You absolutely do not need to become good at template metaprogramming.
+
+Things like:
+
+template<
+    typename T,
+    std::enable_if_t<
+       complicated_nonsense<T>::value,
+       int
+    > = 0
+>
+
+can remain somebody else's problem.
+
+Windows API
+
+Learn as needed.
+
+Eventually you'll probably encounter:
+
+HANDLE
+HWND
+
+CreateFile
+DeviceIoControl
+
+GetLastError
+CloseHandle
+
+because Interception and Windows-native functionality operate around those concepts.
+
+You don't need general Win32 mastery.
+
+You need enough Win32 to understand the APIs your project actually touches.
+
+Interception
+
+This is actually one of the easier components conceptually.
+
+You'll learn:
+
+InterceptionContext
+InterceptionDevice
+InterceptionMouseStroke
+
+interception_create_context()
+interception_send()
+interception_destroy_context()
+
+and wrap them immediately behind something like:
+
+class InterceptionInput
+{
+public:
+    bool initialize();
+    void moveRelative(int dx, int dy);
+};
+
+Then the rest of the project doesn't care how Interception works internally.
+
+Error handling
+
+Learn this during development.
+
+Start with sensible:
+
+if (!somethingWorked)
+{
+    return false;
+}
+
+and exceptions where appropriate.
+
+Eventually you may use:
+
+std::optional<T>
+
+or:
+
+std::expected<T, Error>
+
+but neither is a prerequisite.
+
+Profiling
+
+Learn toward the end.
+
+You'll want to be able to measure:
+
+Capture             1.2 ms
+Preprocess           0.4 ms
+Inference            2.3 ms
+Postprocessing       0.3 ms
+Other                0.1 ms
+--------------------------
+Total                 4.3 ms
+
+instead of guessing:
+
+TensorRT must be the bottleneck.
+
+This is one of the most valuable habits in performance programming.
+
+What you do NOT need
+
+Don't delay the project trying to learn all this:
+
+❌ Assembly
+❌ Kernel-driver development
+❌ Writing CUDA kernels
+❌ Neural-network training mathematics
+❌ Compiler construction
+❌ Advanced template metaprogramming
+❌ Boost mastery
+❌ Raw Win32 GUI programming
+❌ Raw CPython API
+❌ Python
+❌ Cython
+❌ pybind11
+
+For our architecture, those aren't prerequisites.
+
+The skill progression I'd recommend
+
+Think of it as levels.
+
+Level 1 — Before project
+
+Know:
+
+C++ basics
+classes/structs
+functions
+references
+basic pointers
+vectors
+strings
+unique_ptr basics
+headers/source files
+Visual Studio debugger
+Git basics
+
+This is enough to start.
+
+Level 2 — During project foundation
+
+Learn:
+
+CMake
+RAII
+interfaces
+DLL/static library linking
+filesystem
+error handling
+Level 3 — During ONNX implementation
+
+Learn:
+
+tensors
+NCHW/NHWC
+image preprocessing
+ONNX Runtime
+object-detection output
+NMS/IoU basics
+Level 4 — During GPU implementation
+
+Learn:
+
+basic CUDA concepts
+GPU memory
+streams
+TensorRT
+FP16
+engine serialization
+Level 5 — During optimization
+
+Learn:
+
+multithreading
+mutexes
+atomics
+queues
+move semantics
+profiling
+memory reuse
+buffer pooling
+CPU/GPU synchronization
+Level 6 — Only if we actually need it
+
+Then get into:
+
+zero-copy capture
+CUDA preprocessing
+custom CUDA kernels
+lock-free structures
+SIMD
+DirectX/CUDA interop
+deep profiling
+
+Don't start here.
+
+Where I'd expect you to be before beginning
+
+You don't need:
+
+"Advanced C++ developer."
+
+You need roughly:
+
+beginner-to-intermediate C++ who understands classes, pointers/references, vectors, and basic ownership.
+
+Then we deliberately learn the specialized stuff in the order the project introduces it.
+
+The biggest mistake would be spending three months "learning C++ first." You'll learn much faster by knowing the fundamentals and building each subsystem one at a time:
+
+C++ foundation
+       ↓
+project skeleton
+       ↓
+Interception wrapper
+       ↓
+capture
+       ↓
+ONNX Runtime
+       ↓
+object detection
+       ↓
+TensorRT
+       ↓
+threading
+       ↓
+optimization
+       ↓
+GUI
+
+That's the learning path I'd use for this project.
+
+and which compiler version should i use? 20-29?
+
+If by 20–29 you mean the C++ language standard: use C++20 for this project.
+
+I’d set the environment to:
+
+Language standard: C++20
+Compiler:          MSVC
+IDE:               Visual Studio 2022
+Toolset:           v143
+Architecture:      x64
+Build system:      CMake
+Why C++20?
+
+It’s the sweet spot for what we’re building:
+
+C++17   → works, but no reason to limit ourselves
+C++20   → ✅ use this
+C++23   → unnecessary here
+C++26   → too new for dependency compatibility to be worth it
+C++29   → not a published standard yet
+
+MSVC provides a stable /std:c++20 mode. Its C++23 support is still exposed as a preview mode in Microsoft's current documentation, while /std:c++latest can enable experimental/in-progress features that Microsoft warns may change.
+
+So in CMake:
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+Or per-target, which I prefer:
+
+target_compile_features(VisionInput PRIVATE cxx_std_20)
+Visual Studio 2022 vs 2026
+
+There is now Visual Studio 2026, and CUDA 13.3 officially supports both VS 2022/MSVC 193x and VS 2026/MSVC 195x with C++20.
+
+But for our particular project, I would still start with:
+
+Visual Studio 2022 + MSVC v143 + C++20
+
+The reason is dependency compatibility. ONNX Runtime's current Windows-from-source documentation specifically says its default Windows CMake generator is Visual Studio 2022 and that other Visual Studio versions aren't supported for that build workflow.
+
+Meanwhile CUDA currently supports VS 2022 just fine.
+
+So VS2022 gives us the least annoying intersection:
+
+                VS2022 / MSVC v143
+                       │
+          ┌────────────┼────────────┐
+          ↓            ↓            ↓
+     C++20 ✅     ONNX Runtime ✅   CUDA ✅
+                                      │
+                                  TensorRT
+I'd lock the project to this initially
+Visual Studio:     2022 Community
+Workload:          Desktop development with C++
+
+MSVC:              v143
+C++ standard:      C++20
+Architecture:      x64
+
+CMake:             current supported version
+Windows SDK:       current installed Windows 11 SDK
+
+ONNX Runtime:      x64
+TensorRT:          x64
+CUDA:              matching TensorRT version
+Interception:      x64
+
+And everything should be x64. Don't accidentally mix:
+
+x64 app
+x86 interception.lib
+x64 onnxruntime.dll
+
+because you'll get linker/runtime headaches.
+
+What about C++23 later?
+
+Totally possible.
+
+We can write the project so moving from:
+
+cxx_std_20
+
+to:
+
+cxx_std_23
+
+eventually is easy.
+
+But there isn't anything we need badly enough from C++23 to justify making dependency/compiler compatibility more complicated right now.
+
+So I'd make C++20 the official project standard and use modern C++20 style throughout:
+
+std::unique_ptr
+std::span
+std::filesystem
+std::jthread
+std::stop_token
+concepts where useful
+constexpr
+enum class
+RAII
+
+with Visual Studio 2022 / MSVC v143 / x64 as the reference compiler environment. That's the setup I'd base the project plan and future code on.
+
+would i need clang or just g++>
+
+For this project on Windows, I would use neither Clang nor g++ as the main compiler.
+
+Use MSVC (cl.exe):
+
+Visual Studio 2022
+└── MSVC v143
+    └── cl.exe
+        └── C++20
+
+That’s the cleanest route because you're combining Windows-native pieces, ONNX Runtime, CUDA/TensorRT, and Interception. ONNX Runtime's Windows build documentation uses Visual Studio/MSVC, and NVIDIA's Windows CUDA tooling is built around supported Windows host compilers.
+
+So your setup should be:
+
+IDE:             Visual Studio 2022
+Compiler:        MSVC / cl.exe
+Toolset:         v143
+Language:        C++20
+Architecture:    x64
+Build system:    CMake
+What about g++?
+
+g++ is the GNU C++ compiler. It's excellent, particularly on Linux, but on Windows you'd normally get it through MinGW/MSYS2.
+
+I wouldn't use MinGW g++ for this project because you'll be consuming Windows libraries and SDK binaries that are commonly distributed for the MSVC ecosystem. Mixing MinGW-built C++ code with MSVC-oriented .lib files can create unnecessary linking/ABI headaches.
+
+On Linux, the recommendation would be different:
+
+Linux → GCC/g++ or Clang
+Windows → MSVC
+What about Clang?
+
+Clang is very good, and Windows even has:
+
+clang-cl
+
+which behaves much more like MSVC than ordinary clang++.
+
+So potentially:
+
+CMake
+ ├── MSVC cl.exe      ← ✅ primary
+ └── clang-cl         ← useful secondary compiler
+
+But you don't need it.
+
+Later, compiling the project with both MSVC and clang-cl can actually be useful because the second compiler may catch warnings or non-portable code that MSVC doesn't.
+
+And when TensorRT/CUDA enters the project?
+
+There's another compiler command you'll see:
+
+nvcc
+
+nvcc is NVIDIA's CUDA compiler driver. Importantly, it doesn't replace your normal C++ compiler for everything—it uses a supported host C++ compiler for host-side compilation. NVIDIA documents this host-compiler relationship explicitly.
+
+So eventually you might have:
+
+Normal C++ files
+.cpp
+ ↓
+MSVC cl.exe
+
+and, only if we eventually write custom CUDA:
+
+CUDA files
+.cu
+ ↓
+nvcc
+ ↓
+MSVC cl.exe as host compiler
+
+You don't even necessarily need .cu files just to use TensorRT. TensorRT itself is a native inference SDK available on Windows x64.
+
+So I'd keep it simple:
+
+MSVC cl.exe + C++20 + x64. Don't install g++ or Clang because this project requires them—it doesn't. Add clang-cl later only if you want an extra compiler for code-quality checks.
+Okay now generate me what the image of the gui should look like. Give me tabs like first tab will have fov size, show screen capture, tracking speed, tracking on and off, tracking speed damp, like if overshoots its dampens, ai confidence threshhold. vsync. visuals tab: show debugs on screen capture (what ai sees), show tracer lines when moving mouse to target on screen, draw boxes around targets on screen from model.
+
+settings:
+
+vsync, fps cap , exit ai, screen capture method :
+
+ave tried various screen capture methods - bitbit, dda, nvenc etc. This is the fastest as it uses OBS game capture. I get less than 1ms for capturing.
+
+Started testing it today, try the attached headers out. OBS attachers its own signed DLL -. OBS hooks and copies the entire frame so its super fast.
+
+Sample code to capture 500x500 from screen.
+
+Code:
+
+#include "game_capture.h"
+* *
+int main() {
+GameCapture capture(1920, 1080, 500, 500, "");
+cv::Mat frame = capture.get_frame();
+cv::imwrite("capture.png", frame);
+return 0;
+}
+
+-- add auto game detection, dll hooking uses for optimization and making the overall program run faster 
+
+check the refrence folder in the directory see what everything looks like and everything you will need if you need more download of internet or ask

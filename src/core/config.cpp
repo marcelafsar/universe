@@ -1,0 +1,238 @@
+#include "core/config.h"
+
+#include "core/logger.h"
+
+#include <algorithm>
+#include <fstream>
+
+namespace ua
+{
+
+nlohmann::json Settings::toJson() const
+{
+    return nlohmann::json{
+        {"version", 9},
+        {"capture", {
+            {"method", captureMethod},
+            {"screenWidth", screenWidth},
+            {"screenHeight", screenHeight},
+            {"captureWidth", captureWidth},
+            {"captureHeight", captureHeight},
+            {"autoGameDetection", autoGameDetection},
+            {"targetWindowTitle", targetWindowTitle},
+            {"targetWindowClass", targetWindowClass},
+            {"dllHookingOptimizations", dllHookingOptimizations},
+        }},
+        {"aim", {
+            {"trackingEnabled", trackingEnabled},
+            {"holdToActivate", holdToActivate},
+            {"holdKey", holdKey},
+            {"holdVirtualKey", holdVirtualKey},
+            {"fovSize", fovSize},
+            {"trackingSpeed", trackingSpeed},
+            {"trackingDamp", trackingDamp},
+            {"confidenceThreshold", confidenceThreshold},
+            {"aimPoint", aimPoint},
+            {"aimZone", aimZone},
+            {"aimOffsetX", aimOffsetX},
+            {"aimOffsetY", aimOffsetY},
+            {"smoothing", smoothing},
+            {"deadzone", deadzone},
+            {"maxPixelsPerTick", maxPixelsPerTick},
+            {"mouseSensitivityPercent", mouseSensitivityPercent},
+            {"triggerEnabled", triggerEnabled},
+            {"triggerDelayMs", triggerDelayMs},
+        }},
+        {"visuals", {
+            {"showScreenCapture", showScreenCapture},
+            {"showDebugOverlay", showDebugOverlay},
+            {"showTracerLines", showTracerLines},
+            {"showTargetBoxes", showTargetBoxes},
+            {"showFovRing", showFovRing},
+            {"showCrosshair", showCrosshair},
+            {"overlayOpacity", overlayOpacity},
+            {"showHeadDot", showHeadDot},
+            {"streamProof", streamProof},
+            {"uiTheme", uiTheme},
+        }},
+        {"performance", {
+            {"vsync", vsync},
+            {"maxFpsEnabled", maxFpsEnabled},
+            {"fpsCap", fpsCap},
+            {"showLatency", showLatency},
+            {"fastPreprocess", fastPreprocess},
+        }},
+        {"inference", {
+            {"backend", backend},
+            {"modelPath", modelPath},
+            {"enginePath", enginePath},
+            {"inputWidth", inputWidth},
+            {"inputHeight", inputHeight},
+            {"iouThreshold", iouThreshold},
+        }},
+    };
+}
+
+void Settings::fromJson(const nlohmann::json& j)
+{
+    const int version = j.value("version", 1);
+    if (j.contains("capture"))
+    {
+        const auto& c = j["capture"];
+        if (c.contains("method")) captureMethod = c["method"].get<std::string>();
+        if (c.contains("screenWidth")) screenWidth = c["screenWidth"].get<int>();
+        if (c.contains("screenHeight")) screenHeight = c["screenHeight"].get<int>();
+        if (c.contains("captureWidth")) captureWidth = c["captureWidth"].get<int>();
+        if (c.contains("captureHeight")) captureHeight = c["captureHeight"].get<int>();
+        if (c.contains("autoGameDetection")) autoGameDetection = c["autoGameDetection"].get<bool>();
+        if (c.contains("targetWindowTitle")) targetWindowTitle = c["targetWindowTitle"].get<std::string>();
+        if (c.contains("targetWindowClass")) targetWindowClass = c["targetWindowClass"].get<std::string>();
+        if (c.contains("dllHookingOptimizations")) dllHookingOptimizations = c["dllHookingOptimizations"].get<bool>();
+    }
+    if (j.contains("aim"))
+    {
+        const auto& a = j["aim"];
+        if (a.contains("trackingEnabled")) trackingEnabled = a["trackingEnabled"].get<bool>();
+        if (a.contains("holdToActivate")) holdToActivate = a["holdToActivate"].get<bool>();
+        if (a.contains("holdKey")) holdKey = a["holdKey"].get<std::string>();
+        if (a.contains("holdVirtualKey")) holdVirtualKey = a["holdVirtualKey"].get<int>();
+        if (a.contains("fovSize")) fovSize = a["fovSize"].get<int>();
+        if (a.contains("trackingSpeed")) trackingSpeed = a["trackingSpeed"].get<int>();
+        if (a.contains("trackingDamp")) trackingDamp = a["trackingDamp"].get<int>();
+        if (a.contains("confidenceThreshold")) confidenceThreshold = a["confidenceThreshold"].get<int>();
+        if (a.contains("aimPoint")) aimPoint = a["aimPoint"].get<int>();
+        if (a.contains("aimZone")) aimZone = a["aimZone"].get<int>();
+        if (a.contains("aimOffsetX")) aimOffsetX = a["aimOffsetX"].get<int>();
+        if (a.contains("aimOffsetY")) aimOffsetY = a["aimOffsetY"].get<int>();
+        else if (a.contains("aimOffset")) aimOffsetY = a["aimOffset"].get<int>();
+        if (a.contains("smoothing")) smoothing = a["smoothing"].get<float>();
+        if (a.contains("deadzone")) deadzone = a["deadzone"].get<float>();
+        if (a.contains("maxPixelsPerTick")) maxPixelsPerTick = a["maxPixelsPerTick"].get<float>();
+        if (a.contains("mouseSensitivityPercent")) mouseSensitivityPercent = a["mouseSensitivityPercent"].get<int>();
+        if (a.contains("triggerEnabled")) triggerEnabled = a["triggerEnabled"].get<bool>();
+        if (a.contains("triggerDelayMs")) triggerDelayMs = a["triggerDelayMs"].get<int>();
+    }
+    if (j.contains("visuals"))
+    {
+        const auto& v = j["visuals"];
+        if (v.contains("showScreenCapture")) showScreenCapture = v["showScreenCapture"].get<bool>();
+        if (v.contains("showDebugOverlay")) showDebugOverlay = v["showDebugOverlay"].get<bool>();
+        if (v.contains("showTracerLines")) showTracerLines = v["showTracerLines"].get<bool>();
+        if (v.contains("showTargetBoxes")) showTargetBoxes = v["showTargetBoxes"].get<bool>();
+        if (v.contains("showFovRing")) showFovRing = v["showFovRing"].get<bool>();
+        if (v.contains("showCrosshair")) showCrosshair = v["showCrosshair"].get<bool>();
+        if (v.contains("overlayOpacity")) overlayOpacity = v["overlayOpacity"].get<float>();
+        if (v.contains("showHeadDot")) showHeadDot = v["showHeadDot"].get<bool>();
+        if (v.contains("streamProof")) streamProof = v["streamProof"].get<bool>();
+        if (v.contains("uiTheme")) uiTheme = v["uiTheme"].get<int>();
+    }
+    if (j.contains("performance"))
+    {
+        const auto& p = j["performance"];
+        if (p.contains("vsync")) vsync = p["vsync"].get<bool>();
+        if (p.contains("maxFpsEnabled")) maxFpsEnabled = p["maxFpsEnabled"].get<bool>();
+        if (p.contains("fpsCap")) fpsCap = p["fpsCap"].get<int>();
+        if (p.contains("showLatency")) showLatency = p["showLatency"].get<bool>();
+        if (p.contains("fastPreprocess")) fastPreprocess = p["fastPreprocess"].get<bool>();
+    }
+    if (j.contains("inference"))
+    {
+        const auto& i = j["inference"];
+        if (i.contains("backend")) backend = i["backend"].get<std::string>();
+        if (i.contains("modelPath")) modelPath = i["modelPath"].get<std::string>();
+        if (i.contains("enginePath")) enginePath = i["enginePath"].get<std::string>();
+        if (i.contains("inputWidth")) inputWidth = i["inputWidth"].get<int>();
+        if (i.contains("inputHeight")) inputHeight = i["inputHeight"].get<int>();
+        if (i.contains("iouThreshold")) iouThreshold = i["iouThreshold"].get<float>();
+    }
+
+    // Version 2 makes FOV one unambiguous value: the side of the centered
+    // square that is captured, inferred, previewed and targeted. Legacy
+    // configs used an unrelated 500x500 capture and treated FOV as a radius,
+    // which made the UI disagree with what tracking actually saw.
+    fovSize = std::clamp(fovSize, 160, 640);
+    captureWidth = fovSize;
+    captureHeight = fovSize;
+    trackingSpeed = std::clamp(trackingSpeed, 1, 300);
+    trackingDamp = std::clamp(trackingDamp, 0, 200);
+    aimZone = std::clamp(aimZone, 0, 2);
+    aimOffsetX = std::clamp(aimOffsetX, -150, 150);
+    aimOffsetY = std::clamp(aimOffsetY, -150, 150);
+    maxPixelsPerTick = std::clamp(maxPixelsPerTick, 20.0f, 160.0f);
+    deadzone = std::clamp(deadzone, 0.5f, 12.0f);
+    holdVirtualKey = std::clamp(holdVirtualKey, 1, 254);
+    fpsCap = std::clamp(fpsCap, 30, 1000);
+    triggerDelayMs = std::clamp(triggerDelayMs, 0, 250);
+    uiTheme = std::clamp(uiTheme, 0, 3);
+
+    if (version < 3)
+    {
+        if (holdKey == "ctrl") holdVirtualKey = 0x11;
+        else if (holdKey == "alt") holdVirtualKey = 0x12;
+        else if (holdKey == "middle") holdVirtualKey = 0x04;
+        else if (holdKey == "side4") holdVirtualKey = 0x05;
+        else if (holdKey == "side5") holdVirtualKey = 0x06;
+        else holdVirtualKey = 0x10;
+        modelPath = "reference-best.onnx";
+    }
+    if (version < 4)
+    {
+        maxFpsEnabled = true;
+        fpsCap = std::max(fpsCap, 240);
+    }
+    if (version < 5)
+    {
+        // Preserve the old box-relative aim position by selecting the closest
+        // semantic zone, then give existing speed values noticeably more headroom.
+        if (aimPoint < 28) aimZone = 0;
+        else if (aimPoint < 47) aimZone = 1;
+        else aimZone = 2;
+        aimOffsetX = 0;
+        aimOffsetY = 0;
+        maxPixelsPerTick = std::max(maxPixelsPerTick, 120.0f);
+        if (fpsCap == 240) fpsCap = 1000;
+    }
+
+    // Do not unexpectedly open a capture window or move the pointer when a
+    // pre-v2 configuration is first migrated.
+    if (version < 2)
+    {
+        showScreenCapture = false;
+        trackingEnabled = false;
+    }
+}
+
+void Settings::load(const std::filesystem::path& path)
+{
+    std::ifstream in(path);
+    if (!in)
+    {
+        Logger::warn("config.json not found at " + path.string() + " - using defaults");
+        return;
+    }
+    try
+    {
+        nlohmann::json j;
+        in >> j;
+        fromJson(j);
+        Logger::info("Loaded config from " + path.string());
+    }
+    catch (const std::exception& e)
+    {
+        Logger::error(std::string("Failed to parse config: ") + e.what());
+    }
+}
+
+void Settings::save(const std::filesystem::path& path) const
+{
+    std::ofstream out(path);
+    if (!out)
+    {
+        Logger::error("Failed to write config to " + path.string());
+        return;
+    }
+    out << toJson().dump(4);
+    Logger::info("Saved config to " + path.string());
+}
+
+} // namespace ua
