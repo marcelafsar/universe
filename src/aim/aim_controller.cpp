@@ -81,6 +81,7 @@ bool AimController::activationActive() const
 void AimController::reset()
 {
     m_lockedIndex.store(-1);
+    m_lockedSlot = -1;
     m_smoothDx = 0.0f;
     m_smoothDy = 0.0f;
     m_filteredAimX = 0.0f;
@@ -100,6 +101,7 @@ void AimController::reset()
 int AimController::tick(const std::vector<Detection>& detections, int captureW, int captureH)
 {
     const LiveSettings settings = liveSettings();
+    const int prevLocked = m_lockedSlot;
     m_lockedIndex = -1;
     m_lastDx = 0.0f;
     m_lastDy = 0.0f;
@@ -107,6 +109,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     if (!m_hasSettings || !settings.trackingEnabled)
     {
         m_hasLock = false;
+        m_lockedSlot = -1;
         m_confirmFrames = 0;
         m_missedFrames = 0;
         m_smoothDx = m_smoothDy = 0.0f;
@@ -117,6 +120,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     if (!m_input || !m_input->isReady())
     {
         m_hasLock = false;
+        m_lockedSlot = -1;
         m_confirmFrames = 0;
         m_missedFrames = 0;
         m_fractionalX = m_fractionalY = 0.0f;
@@ -126,6 +130,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     if (!holdKeyActive(settings))
     {
         m_hasLock = false;
+        m_lockedSlot = -1;
         m_confirmFrames = 0;
         m_missedFrames = 0;
         m_smoothDx = m_smoothDy = 0.0f;
@@ -141,17 +146,12 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     const float fov = std::max(1.0f, std::min(captureW, captureH) * 0.5f);
     const float confThreshold = static_cast<float>(settings.confidenceThreshold) / 100.0f;
 
-    // Prefer spatial continuity with the last lock, then fall back to the
-    // closest valid aim point. This prevents rapid target switching when two
-    // boxes overlap or model output ordering changes between frames.
+    // Closest-to-crosshair wins, every tick. No sticky continuity gate: the
+    // old proximity lock kept pulling toward a stale target when two enemies
+    // stood close together, leaving the crosshair stranded between them.
     int best = -1;
     float bestDist = fov + 1.0f;
     float bestConf = 0.0f;
-    // Allow a locked target to travel meaningfully between fresh detections.
-    // The old 30%-radius gate treated fast lateral motion as a new target and
-    // repeatedly reintroduced the acquisition delay.
-    float bestLockDistance = std::max(40.0f, fov * 0.42f);
-    bool foundContinuousTarget = false;
 
     for (size_t i = 0; i < detections.size(); ++i)
     {
@@ -171,20 +171,8 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
         if (dist > fov)
             continue;
 
-        const float lockDx = candidateX - m_lockX;
-        const float lockDy = candidateY - m_lockY;
-        const float lockDistance = std::sqrt(lockDx * lockDx + lockDy * lockDy);
-        if (m_hasLock && lockDistance <= bestLockDistance)
-        {
-            foundContinuousTarget = true;
-            bestLockDistance = lockDistance;
-            bestDist = dist;
-            bestConf = d.confidence;
-            best = static_cast<int>(i);
-        }
-        else if (!foundContinuousTarget &&
-                 (best < 0 || dist < bestDist - 0.01f ||
-                  (std::abs(dist - bestDist) <= 0.01f && d.confidence > bestConf)))
+        if (best < 0 || dist < bestDist - 0.01f ||
+            (std::abs(dist - bestDist) <= 0.01f && d.confidence > bestConf))
         {
             bestDist = dist;
             bestConf = d.confidence;
@@ -206,6 +194,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
             return -1;
         }
         m_hasLock = false;
+        m_lockedSlot = -1;
         m_confirmFrames = 0;
         m_missedFrames = 0;
         m_smoothDx = 0.0f;
@@ -217,13 +206,17 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
 
     const Detection& target = detections[static_cast<size_t>(best)];
     m_missedFrames = 0;
+    m_lockedSlot = best;
 
     // Aim point: semantic zone plus direct user-controlled pixel offsets.
     const ResolvedAimPoint aimPoint = resolveAimPoint(
         target, settings.aimZone, settings.aimOffsetX, settings.aimOffsetY);
     const float measuredAimX = aimPoint.x;
     const float measuredAimY = aimPoint.y;
-    m_confirmFrames = foundContinuousTarget ? (m_confirmFrames + 1) : 1;
+    // Same detection slot as last tick keeps the filter warm; anything else
+    // snaps to the new target so smoothing never drags between two enemies.
+    const bool sameTarget = (best == prevLocked);
+    m_confirmFrames = sameTarget ? (m_confirmFrames + 1) : 1;
     m_lockX = measuredAimX;
     m_lockY = measuredAimY;
     m_hasLock = true;
@@ -233,7 +226,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     // adaptive and fast. At the default smoothing this follows about 75% of a
     // target-position change every fresh frame, instead of adding a long EMA
     // tail to the mouse output.
-    if (!foundContinuousTarget || !m_filterInitialized)
+    if (!sameTarget || !m_filterInitialized)
     {
         m_filteredAimX = measuredAimX;
         m_filteredAimY = measuredAimY;

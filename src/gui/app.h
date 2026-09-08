@@ -58,6 +58,11 @@ public:
     bool chooseModelFile();
     void useDefaultModel();
     void requestPipelineRestart() { m_restartRequested = true; }
+    // Interception driver health (backed by InterceptionManager).
+    std::string interceptionStatus();
+    bool interceptionReady();
+    void refreshInterceptionDriver(bool allowInstall);
+    bool testInterceptionMove(std::string& detail);
 
 private:
     static LRESULT CALLBACK debugWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);

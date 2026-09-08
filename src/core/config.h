@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <cstdint>
 #include <filesystem>
 #include <nlohmann/json.hpp>
 
@@ -22,9 +23,9 @@ struct Settings
     int screenHeight = 1080;
     int captureWidth = 320;                  // kept in sync with fovSize
     int captureHeight = 320;
-    bool autoGameDetection = true;           // pick the game window automatically
-    std::string targetWindowTitle = "";      // explicit window title ("" = auto/foreground)
-    std::string targetWindowClass = "";      // explicit window class
+    bool autoGameDetection = true;           // reserved for future window tracking
+    int monitorIndex = 0;                    // which display the AI watches (0 = primary)
+    std::string targetWindowClass = "";      // reserved
     bool dllHookingOptimizations = true;     // OBS hook / in-process capture opt-in
 
     // ---- Aim ----
@@ -57,7 +58,15 @@ struct Settings
     float overlayOpacity = 0.85f;            // 0..1
     bool showHeadDot = true;
     bool streamProof = true;                 // exclude UI/overlays from screen capture
-    int uiTheme = 0;                         // 0 arctic, 1 midnight, 2 graphite, 3 lavender
+    int uiTheme = 0;                         // 0 arctic white, 1 void purple, 2 crimson, 3 abyss
+    bool uiSounds = true;                    // hover tick + click blip on UI buttons
+    // Overlay paint, ARGB (alpha stays opaque; opacity slider controls fade).
+    uint32_t colorFovRing = 0xFFFFFFFF;      // FOV circle
+    uint32_t colorBoxes = 0xFF77B1FF;        // non-locked target boxes
+    uint32_t colorLockedBox = 0xFFFF6F97;    // locked target box
+    uint32_t colorTracer = 0xFFFFFFFF;       // locked-target tracer line
+    uint32_t colorCrosshair = 0xFFFFFFFF;    // crosshair ticks
+    uint32_t colorHeadDot = 0xFFFF6F97;      // head marker dot
 
     // ---- Performance ----
     bool vsync = false;

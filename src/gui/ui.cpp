@@ -1,7 +1,9 @@
 #include "gui/ui.h"
 
 #include "gui/app.h"
+#include "gui/sound_fx.h"
 #include "auth/keyauth_client.h"
+#include "capture/game_capture.h"
 
 #include "imgui.h"
 
@@ -47,6 +49,89 @@ float approach(float current, float target, float speed)
 {
     const float t = 1.0f - std::exp(-ImGui::GetIO().DeltaTime * speed);
     return current + (target - current) * t;
+}
+
+// 0..1 breathing cycle for live indicators.
+float pulse01(float speed = 3.0f)
+{
+    return 0.5f + 0.5f * std::sin(static_cast<float>(nowMs()) / 1000.0f * speed);
+}
+
+// Small status dot drawn at the cursor with an optional breathing glow.
+void statusDot(ImU32 color, bool breathing)
+{
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 c = ImGui::GetCursorScreenPos();
+    const ImVec2 center(c.x + 5.0f, c.y + 7.0f);
+    if (breathing)
+    {
+        const float p = pulse01();
+        const ImVec4 base = ImGui::ColorConvertU32ToFloat4(color);
+        dl->AddCircleFilled(center, 5.0f + p * 3.0f,
+                            ImGui::GetColorU32(ImVec4(base.x, base.y, base.z, 0.18f + 0.12f * p)));
+    }
+    dl->AddCircleFilled(center, 5.0f, color);
+    ImGui::Dummy(ImVec2(14.0f, 14.0f));
+}
+
+// Drop-in ImGui::Button with hover tick + click blip (when enabled).
+bool sButton(const char* label, const ImVec2& size, bool sounds)
+{
+    const bool pressed = ImGui::Button(label, size);
+    if (!sounds)
+        return pressed;
+    if (pressed)
+        SoundFX::click();
+    else if (ImGui::IsItemHovered())
+    {
+        static ImGuiID lastHover = 0;
+        const ImGuiID id = ImGui::GetItemID();
+        if (id != lastHover)
+        {
+            lastHover = id;
+            SoundFX::hover();
+        }
+    }
+    return pressed;
+}
+
+// Foldable section header: full-width "+/- TITLE" button. Returns open state.
+bool folder(const char* id, bool* open, const char* title, bool sounds)
+{
+    ImGui::PushID(id);
+    char label[128]{};
+    std::snprintf(label, sizeof(label), "%s   %s", *open ? "-" : "+", title);
+    if (sButton(label, ImVec2(-1, 26), sounds))
+        *open = !*open;
+    ImGui::PopID();
+    return *open;
+}
+bool colorRow(const char* id, const char* title, uint32_t* argb)
+{
+    float rgb[3] = {
+        static_cast<float>((*argb >> 16) & 0xFF) / 255.0f,
+        static_cast<float>((*argb >> 8) & 0xFF) / 255.0f,
+        static_cast<float>(*argb & 0xFF) / 255.0f,
+    };
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const float available = ImGui::GetContentRegionAvail().x;
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kText));
+    ImGui::TextUnformatted(title);
+    ImGui::PopStyleColor();
+    ImGui::SetCursorScreenPos(ImVec2(start.x + available - 170.0f, start.y));
+    ImGui::SetNextItemWidth(170.0f);
+    const bool changed = ImGui::ColorEdit3(id, rgb, ImGuiColorEditFlags_NoInputs);
+    if (changed)
+    {
+        const auto ch = [](float v) {
+            return static_cast<uint32_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f);
+        };
+        *argb = 0xFF000000u | (ch(rgb[0]) << 16) | (ch(rgb[1]) << 8) | ch(rgb[2]);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + 28.0f));
+    ImGui::Dummy(ImVec2(available, 1.0f));
+    return changed;
 }
 
 std::string keyName(int vk)
@@ -325,7 +410,7 @@ void drawHeader(App* app)
     ImGui::PopStyleColor(4);
 }
 
-int drawNavigation(int page)
+int drawNavigation(int page, bool sounds)
 {
     static const char* names[] = { "AIM", "VISUAL", "SETUP" };
     ImGui::SetCursorPos(ImVec2(12, 66));
@@ -341,7 +426,7 @@ int drawNavigation(int page)
         ImGui::PushStyleColor(ImGuiCol_Text, i == page
             ? ImGui::ColorConvertU32ToFloat4(kCyan)
             : ImGui::ColorConvertU32ToFloat4(kMuted));
-        if (ImGui::Button(names[i], ImVec2(width, 34))) page = i;
+        if (sButton(names[i], ImVec2(width, 34), sounds)) page = i;
         ImGui::PopStyleColor(3);
     }
     ImGui::PopStyleVar();
@@ -384,9 +469,9 @@ void drawAuthGate(App* app)
         ? app->auth->state() : KeyAuthClient::State::Error;
     const bool canSubmit = state == KeyAuthClient::State::Ready && license[0] != '\0';
     ImGui::BeginDisabled(!canSubmit);
-    if ((ImGui::Button(state == KeyAuthClient::State::Authenticating
-                           ? "CHECKING..." : "UNLOCK UNIVERSEAI",
-                       ImVec2(-1.0f, 34.0f)) || enterPressed) && canSubmit)
+    if ((sButton(state == KeyAuthClient::State::Authenticating
+                     ? "CHECKING..." : "UNLOCK UNIVERSEAI",
+                 ImVec2(-1.0f, 34.0f), app->settings.uiSounds) || enterPressed) && canSubmit)
     {
         if (app->auth->submitLicense(license))
             std::memset(license, 0, sizeof(license));
@@ -404,7 +489,7 @@ void drawAuthGate(App* app)
 
     if (error)
     {
-        if (ImGui::Button("RETRY CONNECTION", ImVec2(-1.0f, 30.0f)))
+        if (sButton("RETRY CONNECTION", ImVec2(-1.0f, 30.0f), app->settings.uiSounds))
             app->auth->start();
     }
     cardEnd();
@@ -426,11 +511,12 @@ void drawTrackingPage(App* app)
     const bool live = ready && app->pipeline->aim().activationActive();
     const bool armed = ready && s.holdToActivate && !live;
 
-    ImGui::BeginTable("##aim_columns", 2,
-                      ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV);
+    ImGui::BeginTable("##aim_columns", 2, ImGuiTableFlags_SizingStretchSame);
     ImGui::TableNextColumn();
 
     cardBegin("##tracking_master", 116);
+    statusDot(live ? kGreen : (armed ? kAmber : kMuted), live);
+    ImGui::SameLine();
     sectionTitle(live ? "AIM ASSIST ACTIVE" : (armed ? "AIM ASSIST READY" : "AIM ASSIST OFF"));
     ImGui::SameLine(ImGui::GetWindowWidth() - 58.0f);
     toggle("##tracking", &s.trackingEnabled);
@@ -444,19 +530,19 @@ void drawTrackingPage(App* app)
     cardEnd();
 
     ImGui::Spacing();
-    cardBegin("##tracking_activation", 150);
+    cardBegin("##tracking_activation", 196);
     sectionTitle("AIM ASSIST MODE", "continuous or hold activation");
     const float modeWidth = (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f;
     ImGui::PushStyleColor(ImGuiCol_Button, !s.holdToActivate
         ? ImGui::ColorConvertU32ToFloat4(kSelected)
         : ImGui::ColorConvertU32ToFloat4(kButtonBg));
-    if (ImGui::Button("AUTO", ImVec2(modeWidth, 30))) s.holdToActivate = false;
+    if (sButton("AUTO", ImVec2(modeWidth, 30), app->settings.uiSounds)) s.holdToActivate = false;
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 6);
     ImGui::PushStyleColor(ImGuiCol_Button, s.holdToActivate
         ? ImGui::ColorConvertU32ToFloat4(kSelected)
         : ImGui::ColorConvertU32ToFloat4(kButtonBg));
-    if (ImGui::Button("HOLD", ImVec2(-1, 30))) s.holdToActivate = true;
+    if (sButton("HOLD", ImVec2(-1, 30), app->settings.uiSounds)) s.holdToActivate = true;
     ImGui::PopStyleColor();
 
     static bool waitingForKey = false;
@@ -464,7 +550,7 @@ void drawTrackingPage(App* app)
     if (s.holdToActivate)
     {
         const std::string bindLabel = waitingForKey ? "PRESS A KEY OR MOUSE BUTTON..." : ("BIND  " + keyName(s.holdVirtualKey));
-        if (ImGui::Button(bindLabel.c_str(), ImVec2(-1, 30)))
+        if (sButton(bindLabel.c_str(), ImVec2(-1, 30), app->settings.uiSounds))
         {
             waitingForKey = true;
             waitingForRelease = true;
@@ -494,7 +580,11 @@ void drawTrackingPage(App* app)
     cardEnd();
 
     ImGui::Spacing();
-    cardBegin("##trigger", 166);
+    static bool triggerOpen = true;
+    cardBegin("##trigger", triggerOpen ? 166.0f : 54.0f);
+    folder("##trigger_fold", &triggerOpen, "TRIGGER", s.uiSounds);
+    if (triggerOpen)
+    {
     toggleRow("TRIGGER", "Shoots when a detection covers the crosshair", "##trigger_enabled",
               &s.triggerEnabled, kRed);
     sliderIntRow("Shot delay", "##trigger_delay", &s.triggerDelayMs, 0, 250, "%d ms",
@@ -502,11 +592,12 @@ void drawTrackingPage(App* app)
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
     ImGui::TextWrapped("Off by default. Clicking is blocked while this menu is focused.");
     ImGui::PopStyleColor();
+    }
     cardEnd();
 
     ImGui::TableNextColumn();
-    cardBegin("##tracking_tune", 444);
-    if (sliderIntRow("FOV capture", "##fov", &s.fovSize, 160, 640, "%d px",
+    cardBegin("##tracking_tune", 384);
+    if (sliderIntRow("FOV capture", "##fov", &s.fovSize, 10, 600, "%d px",
                      "Drag right for a larger capture/search area. Drag left for a smaller area with less preprocessing work."))
         app->updateFovSize(s.fovSize);
     ImGui::Spacing();
@@ -530,12 +621,9 @@ void drawTrackingPage(App* app)
         ImGui::PushStyleColor(ImGuiCol_Button, s.aimZone == zone
             ? ImGui::ColorConvertU32ToFloat4(kSelected)
             : ImGui::ColorConvertU32ToFloat4(kButtonBg));
-        if (ImGui::Button(zones[zone], ImVec2(zoneWidth, 28))) s.aimZone = zone;
+        if (sButton(zones[zone], ImVec2(zoneWidth, 28), s.uiSounds)) s.aimZone = zone;
         ImGui::PopStyleColor();
     }
-    ImGui::Spacing();
-    sliderIntRow("Horizontal offset", "##aim_offset_x", &s.aimOffsetX, -150, 150, "%+d px",
-                 "Drag right to move the actual aim point right. Drag left to move it left. This is a direct pixel offset.");
     ImGui::Spacing();
     sliderIntRow("Vertical offset", "##aim_offset_y", &s.aimOffsetY, -150, 150, "%+d px",
                  "Drag right to move the actual aim point down. Drag left to move it up. This is a direct pixel offset.");
@@ -546,13 +634,14 @@ void drawTrackingPage(App* app)
 void drawVisualPage(App* app)
 {
     Settings& s = app->settings;
-    ImGui::BeginTable("##visual_columns", 2,
-                      ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV);
+    ImGui::BeginTable("##visual_columns", 2, ImGuiTableFlags_SizingStretchSame);
     ImGui::TableNextColumn();
-    cardBegin("##debug_capture", 104);
+
+    cardBegin("##debug_capture", 140);
     bool debugVisible = s.showScreenCapture;
     if (toggleRow("FOV debug window", "Opens a separate square capture preview", "##debug_window", &debugVisible, kCyan))
         app->setDebugVisible(debugVisible);
+    toggleRow("Debug annotations", "Draw boxes and markers inside the preview", "##debug_overlay", &s.showDebugOverlay, kCyan);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
     ImGui::Text("Preview size: %d x %d px  |  disabled on first launch", s.fovSize, s.fovSize);
     ImGui::PopStyleColor();
@@ -567,16 +656,66 @@ void drawVisualPage(App* app)
     ImGui::PopStyleColor();
     cardEnd();
 
+    ImGui::Spacing();
+    static bool colorsOpen = true;
+    cardBegin("##overlay_colors", colorsOpen ? 248.0f : 54.0f);
+    folder("##colors_fold", &colorsOpen, "OVERLAY COLORS", s.uiSounds);
+    if (colorsOpen)
+    {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
+    ImGui::TextWrapped("Live on both overlay windows.");
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+    colorRow("##color_fov", "FOV circle", &s.colorFovRing);
+    colorRow("##color_boxes", "Target boxes", &s.colorBoxes);
+    colorRow("##color_locked", "Locked box", &s.colorLockedBox);
+    colorRow("##color_tracer", "Locked tracer", &s.colorTracer);
+    colorRow("##color_cross", "Crosshair", &s.colorCrosshair);
+    colorRow("##color_head", "Head marker", &s.colorHeadDot);
+    }
+    cardEnd();
+
     ImGui::TableNextColumn();
-    cardBegin("##overlay_options", 245);
+    cardBegin("##overlay_options", 218);
     sectionTitle("ON-SCREEN VISUALS", "click-through game overlay");
     ImGui::Spacing();
-    toggleRow("Debug annotations", "Apply the same layers to the FOV debug window", "##debug_overlay", &s.showDebugOverlay, kCyan);
     toggleRow("Target boxes", nullptr, "##boxes", &s.showTargetBoxes, kBlue);
     toggleRow("Locked tracer", nullptr, "##tracer", &s.showTracerLines, kAmber);
     toggleRow("Show FOV circle", nullptr, "##ring", &s.showFovRing, kCyan);
     toggleRow("Crosshair", nullptr, "##crosshair", &s.showCrosshair, kCyan);
     toggleRow("Head marker", nullptr, "##head", &s.showHeadDot, kRed);
+    cardEnd();
+
+    ImGui::Spacing();
+    static bool perfOpen = true;
+    cardBegin("##performance_setup", perfOpen ? 304.0f : 54.0f);
+    folder("##perf_fold", &perfOpen, "PERFORMANCE", s.uiSounds);
+    if (perfOpen)
+    {
+    ImGui::Spacing();
+    toggleRow("VSync", "Sync menu/debug presentation to the monitor refresh", "##vsync", &s.vsync, kBlue);
+    bool streamProof = s.streamProof;
+    if (toggleRow("Stream proof", "Hide UI, debug preview and FOV visuals from screen capture", "##stream_proof", &streamProof, kCyan))
+        app->setStreamProof(streamProof);
+    toggleRow("Fresh-frame limit", "Software cap for captured frames; VSync is separate", "##max_fps_toggle", &s.maxFpsEnabled, kCyan);
+    toggleRow("Fast AI resize", "Maximum throughput; turn off for smoother bilinear model input", "##fast_resize", &s.fastPreprocess, kGreen);
+    if (s.maxFpsEnabled)
+    {
+        sliderIntRow("Max AI FPS", "##max_ai_fps", &s.fpsCap, 30, 1000, "%d",
+                     "Drag right: allow more frames per second and more CPU/GPU use. Drag left: reduce load and power use.");
+    }
+    else
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kAmber));
+        ImGui::TextUnformatted("NO SOFTWARE CAP - display/game source can still be the limit");
+        ImGui::PopStyleColor();
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
+    ImGui::Text("SCREEN %.0f   |   AI %.0f   |   CAPACITY %.0f FPS",
+                app->pipeline->captureFps(), app->pipeline->inferenceFps(),
+                app->pipeline->processingCapacityFps());
+    ImGui::PopStyleColor();
+    }
     cardEnd();
     ImGui::EndTable();
 }
@@ -584,8 +723,7 @@ void drawVisualPage(App* app)
 void drawSetupPage(App* app)
 {
     Settings& s = app->settings;
-    ImGui::BeginTable("##setup_columns", 2,
-                      ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV);
+    ImGui::BeginTable("##setup_columns", 2, ImGuiTableFlags_SizingStretchSame);
     ImGui::TableNextColumn();
 
     cardBegin("##engine_setup", 174);
@@ -627,68 +765,105 @@ void drawSetupPage(App* app)
     ImGui::TextWrapped("%s", activeModel.filename().string().c_str());
     ImGui::PopStyleColor();
     const float modelButtonWidth = (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f;
-    if (ImGui::Button("USE DEFAULT", ImVec2(modelButtonWidth, 31)))
+    if (sButton("USE DEFAULT", ImVec2(modelButtonWidth, 31), s.uiSounds))
         app->useDefaultModel();
     ImGui::SameLine(0, 6);
-    if (ImGui::Button("IMPORT ONNX", ImVec2(-1, 31)))
+    if (sButton("IMPORT ONNX", ImVec2(-1, 31), s.uiSounds))
         app->chooseModelFile();
     cardEnd();
 
     ImGui::Spacing();
-    cardBegin("##target_setup", 138);
-    sectionTitle("TARGET WINDOW", "blank uses display center");
+    cardBegin("##monitor_setup", 150);
+    sectionTitle("DISPLAY", "which monitor the AI watches");
     ImGui::Spacing();
-    static char titleBuffer[256]{};
-    static std::string previousTitle;
-    if (previousTitle != s.targetWindowTitle)
     {
-        std::snprintf(titleBuffer, sizeof(titleBuffer), "%s", s.targetWindowTitle.c_str());
-        previousTitle = s.targetWindowTitle;
-    }
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputTextWithHint("##target_title", "Exact game window title (optional)",
-                                 titleBuffer, sizeof(titleBuffer)))
-    {
-        s.targetWindowTitle = titleBuffer;
-        previousTitle = s.targetWindowTitle;
-    }
-    if (ImGui::Button("APPLY TARGET", ImVec2(-1, 30)))
-        app->requestPipelineRestart();
-    cardEnd();
-
-    ImGui::TableNextColumn();
-    cardBegin("##performance_setup", 310);
-    sectionTitle("PERFORMANCE", "live controls - no restart required");
-    ImGui::Spacing();
-    toggleRow("VSync", "Sync menu/debug presentation to the monitor refresh", "##vsync", &s.vsync, kBlue);
-    bool streamProof = s.streamProof;
-    if (toggleRow("Stream proof", "Hide UI, debug preview and FOV visuals from screen capture", "##stream_proof", &streamProof, kCyan))
-        app->setStreamProof(streamProof);
-    toggleRow("Fresh-frame limit", "Software cap for captured frames; VSync is separate", "##max_fps_toggle", &s.maxFpsEnabled, kCyan);
-    toggleRow("Fast AI resize", "Maximum throughput; turn off for smoother bilinear model input", "##fast_resize", &s.fastPreprocess, kGreen);
-    if (s.maxFpsEnabled)
-    {
-        sliderIntRow("Max AI FPS", "##max_ai_fps", &s.fpsCap, 30, 1000, "%d",
-                     "Drag right: allow more frames per second and more CPU/GPU use. Drag left: reduce load and power use.");
-    }
-    else
-    {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kAmber));
-        ImGui::TextUnformatted("NO SOFTWARE CAP - display/game source can still be the limit");
-        ImGui::PopStyleColor();
+        static std::vector<MonitorInfo> monitors;
+        static double lastScan = -1e9;
+        if (monitors.empty() || nowMs() - lastScan > 1000.0)
+        {
+            monitors = listMonitors();
+            lastScan = nowMs();
+        }
+        s.monitorIndex = std::clamp(s.monitorIndex, 0,
+                                    static_cast<int>(monitors.size()) - 1);
+        const MonitorInfo& current = monitors[static_cast<size_t>(s.monitorIndex)];
+        char preview[160]{};
+        std::snprintf(preview, sizeof(preview), "%d: %s",
+                      s.monitorIndex + 1, current.label.c_str());
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##monitor", preview))
+        {
+            for (size_t i = 0; i < monitors.size(); ++i)
+            {
+                char item[160]{};
+                std::snprintf(item, sizeof(item), "%d: %s",
+                              static_cast<int>(i) + 1, monitors[i].label.c_str());
+                const bool selected = static_cast<int>(i) == s.monitorIndex;
+                if (ImGui::Selectable(item, selected))
+                {
+                    s.monitorIndex = static_cast<int>(i);
+                    app->requestPipelineRestart();
+                }
+                if (selected)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
     }
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::Text("SCREEN %.0f   |   AI %.0f   |   CAPACITY %.0f FPS",
-                app->pipeline->captureFps(), app->pipeline->inferenceFps(),
-                app->pipeline->processingCapacityFps());
+    ImGui::TextWrapped("Capture centers on this display. Switching restarts the pipeline.");
     ImGui::PopStyleColor();
     cardEnd();
 
+    ImGui::TableNextColumn();
+    cardBegin("##interception_setup", 232);
+    statusDot(app->interceptionReady() ? kGreen : kAmber, !app->interceptionReady());
+    ImGui::SameLine();
+    sectionTitle("MOUSE DRIVER", "Interception kernel driver");
     ImGui::Spacing();
-    cardBegin("##appearance_setup", 112);
+    {
+        const bool ready = app->interceptionReady();
+        const std::string status = app->interceptionStatus();
+        ImGui::PushStyleColor(ImGuiCol_Text,
+            ImGui::ColorConvertU32ToFloat4(ready ? kGreen : kAmber));
+        ImGui::TextWrapped("%s", status.c_str());
+        ImGui::PopStyleColor();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
+        ImGui::Text("INPUT %s",
+                    app->input && app->input->isReady() ? "READY" : "OFFLINE");
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+        const float halfWidth = (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f;
+        if (sButton("CHECK / REPAIR", ImVec2(halfWidth, 30), s.uiSounds))
+            app->refreshInterceptionDriver(true); // explicit click: may show one UAC prompt
+        ImGui::SameLine(0, 6);
+        static std::string testDetail;
+        if (sButton("TEST +50PX MOVE", ImVec2(-1, 30), s.uiSounds))
+        {
+            std::string detail;
+            app->testInterceptionMove(detail);
+            testDetail = detail;
+        }
+        if (!testDetail.empty())
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
+            ImGui::TextWrapped("%s", testDetail.c_str());
+            ImGui::PopStyleColor();
+        }
+        else
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
+            ImGui::TextWrapped("Sends +50px on X through the driver.");
+            ImGui::PopStyleColor();
+        }
+    }
+    cardEnd();
+
+    ImGui::Spacing();
+    cardBegin("##appearance_setup", 152);
     sectionTitle("APPEARANCE", "switches instantly");
     ImGui::Spacing();
-    static const char* themes[] = { "Arctic Light", "Midnight", "Graphite", "Lavender" };
+    static const char* themes[] = { "Arctic White", "Void Purple", "Crimson", "Abyss" };
     int theme = std::clamp(s.uiTheme, 0, 3);
     ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::Combo("##theme", &theme, themes, 4))
@@ -696,6 +871,7 @@ void drawSetupPage(App* app)
         s.uiTheme = theme;
         applyStyle(theme);
     }
+    toggleRow("Interface sounds", "Hover tick and click blip on buttons", "##ui_sounds", &s.uiSounds, kCyan);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
     ImGui::TextWrapped("Theme is saved with the rest of your configuration.");
     ImGui::PopStyleColor();
@@ -704,9 +880,9 @@ void drawSetupPage(App* app)
     ImGui::Spacing();
     cardBegin("##config_actions", 88);
     const float actionWidth = (ImGui::GetContentRegionAvail().x - 12.0f) / 3.0f;
-    if (ImGui::Button("SAVE", ImVec2(actionWidth, 32))) s.save(app->configPath);
+    if (sButton("SAVE", ImVec2(actionWidth, 32), s.uiSounds)) s.save(app->configPath);
     ImGui::SameLine(0, 6);
-    if (ImGui::Button("RELOAD", ImVec2(actionWidth, 32)))
+    if (sButton("RELOAD", ImVec2(actionWidth, 32), s.uiSounds))
     {
         s.load(app->configPath);
         applyStyle(s.uiTheme);
@@ -715,7 +891,7 @@ void drawSetupPage(App* app)
     }
     ImGui::SameLine(0, 6);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(kRed));
-    if (ImGui::Button("EXIT", ImVec2(-1, 30))) app->wantExit = true;
+    if (sButton("EXIT", ImVec2(-1, 30), s.uiSounds)) app->wantExit = true;
     ImGui::PopStyleColor();
     cardEnd();
     ImGui::EndTable();
@@ -727,31 +903,31 @@ void applyStyle(int theme)
 {
     switch (std::clamp(theme, 0, 3))
     {
-        case 1: // Midnight
-            kBg = IM_COL32(13, 16, 25, 255); kPanel = IM_COL32(22, 26, 38, 255);
-            kPanelHover = IM_COL32(39, 42, 59, 255); kBorder = IM_COL32(54, 59, 78, 255);
-            kText = IM_COL32(239, 241, 249, 255); kMuted = IM_COL32(151, 157, 180, 255);
-            kCyan = IM_COL32(163, 112, 255, 255); kBlue = IM_COL32(99, 164, 255, 255);
-            kGreen = IM_COL32(64, 211, 165, 255); kRed = IM_COL32(255, 102, 139, 255);
-            kAmber = IM_COL32(240, 178, 78, 255); kButtonBg = IM_COL32(29, 33, 47, 255);
-            kSelected = IM_COL32(68, 47, 98, 255); break;
-        case 2: // Graphite
-            kBg = IM_COL32(25, 27, 30, 255); kPanel = IM_COL32(35, 38, 42, 255);
-            kPanelHover = IM_COL32(48, 52, 57, 255); kBorder = IM_COL32(66, 71, 77, 255);
-            kText = IM_COL32(240, 242, 243, 255); kMuted = IM_COL32(158, 164, 170, 255);
-            kCyan = IM_COL32(106, 207, 193, 255); kBlue = IM_COL32(104, 165, 232, 255);
-            kGreen = IM_COL32(86, 202, 145, 255); kRed = IM_COL32(238, 105, 122, 255);
-            kAmber = IM_COL32(226, 174, 80, 255); kButtonBg = IM_COL32(42, 45, 50, 255);
-            kSelected = IM_COL32(42, 80, 77, 255); break;
-        case 3: // Lavender
-            kBg = IM_COL32(31, 25, 43, 255); kPanel = IM_COL32(44, 35, 59, 255);
-            kPanelHover = IM_COL32(61, 48, 81, 255); kBorder = IM_COL32(81, 67, 102, 255);
-            kText = IM_COL32(247, 240, 255, 255); kMuted = IM_COL32(182, 166, 201, 255);
-            kCyan = IM_COL32(190, 132, 255, 255); kBlue = IM_COL32(128, 169, 255, 255);
-            kGreen = IM_COL32(83, 218, 169, 255); kRed = IM_COL32(255, 112, 154, 255);
-            kAmber = IM_COL32(242, 185, 91, 255); kButtonBg = IM_COL32(52, 41, 69, 255);
-            kSelected = IM_COL32(84, 55, 117, 255); break;
-        default: // Arctic light
+        case 1: // Void Purple - the inverse of Arctic: black glass, purple accent
+            kBg = IM_COL32(13, 10, 19, 255); kPanel = IM_COL32(23, 18, 34, 255);
+            kPanelHover = IM_COL32(36, 27, 51, 255); kBorder = IM_COL32(58, 44, 82, 255);
+            kText = IM_COL32(241, 234, 251, 255); kMuted = IM_COL32(154, 139, 181, 255);
+            kCyan = IM_COL32(180, 120, 255, 255); kBlue = IM_COL32(139, 124, 246, 255);
+            kGreen = IM_COL32(74, 222, 128, 255); kRed = IM_COL32(251, 113, 133, 255);
+            kAmber = IM_COL32(251, 191, 36, 255); kButtonBg = IM_COL32(30, 22, 41, 255);
+            kSelected = IM_COL32(59, 35, 101, 255); break;
+        case 2: // Crimson - near-black red
+            kBg = IM_COL32(16, 11, 12, 255); kPanel = IM_COL32(26, 18, 20, 255);
+            kPanelHover = IM_COL32(42, 27, 30, 255); kBorder = IM_COL32(74, 42, 48, 255);
+            kText = IM_COL32(249, 236, 236, 255); kMuted = IM_COL32(176, 142, 147, 255);
+            kCyan = IM_COL32(244, 63, 94, 255); kBlue = IM_COL32(96, 165, 250, 255);
+            kGreen = IM_COL32(52, 211, 153, 255); kRed = IM_COL32(239, 68, 68, 255);
+            kAmber = IM_COL32(245, 158, 11, 255); kButtonBg = IM_COL32(34, 20, 24, 255);
+            kSelected = IM_COL32(76, 29, 36, 255); break;
+        case 3: // Abyss - deep navy, cyan glow
+            kBg = IM_COL32(7, 13, 22, 255); kPanel = IM_COL32(12, 22, 34, 255);
+            kPanelHover = IM_COL32(20, 35, 52, 255); kBorder = IM_COL32(31, 58, 82, 255);
+            kText = IM_COL32(232, 244, 255, 255); kMuted = IM_COL32(126, 147, 168, 255);
+            kCyan = IM_COL32(34, 211, 238, 255); kBlue = IM_COL32(56, 189, 248, 255);
+            kGreen = IM_COL32(45, 212, 191, 255); kRed = IM_COL32(248, 113, 113, 255);
+            kAmber = IM_COL32(251, 191, 36, 255); kButtonBg = IM_COL32(16, 28, 42, 255);
+            kSelected = IM_COL32(14, 58, 74, 255); break;
+        default: // Arctic white
             kBg = IM_COL32(238, 243, 251, 255); kPanel = IM_COL32(255, 255, 255, 255);
             kPanelHover = IM_COL32(244, 242, 250, 255); kBorder = IM_COL32(218, 220, 230, 255);
             kText = IM_COL32(30, 33, 44, 255); kMuted = IM_COL32(108, 115, 134, 255);
@@ -843,7 +1019,7 @@ void draw(App* app)
     else
     {
         drawHeader(app);
-        page = drawNavigation(page);
+        page = drawNavigation(page, app->settings.uiSounds);
 
         ImGui::SetCursorPos(ImVec2(12, 108));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));

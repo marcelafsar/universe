@@ -66,7 +66,7 @@ bool VisionPipeline::start()
     m_lastTriggerShot = 0;
     m_captureFps.store(0.0);
     m_inferenceFps.store(0.0);
-    m_requestedCaptureSize.store(std::clamp(m_settings->fovSize, 160, 640));
+    m_requestedCaptureSize.store(std::clamp(m_settings->fovSize, 10, 600));
 
     m_running.store(true);
     m_captureThread = std::thread(&VisionPipeline::captureLoop, this);
@@ -121,7 +121,7 @@ void VisionPipeline::captureLoop()
             continue;
         }
 
-        const int requestedSize = std::clamp(m_requestedCaptureSize.load(), 160, 640);
+        const int requestedSize = std::clamp(m_requestedCaptureSize.load(), 10, 600);
         if (requestedSize != m_capture->source().width() ||
             requestedSize != m_capture->source().height())
         {

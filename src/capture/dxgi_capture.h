@@ -16,7 +16,7 @@ namespace ua
 class DxgiCapture : public ICaptureSource
 {
 public:
-    DxgiCapture(int regionWidth, int regionHeight);
+    DxgiCapture(int regionWidth, int regionHeight, int monitorIndex = 0);
     ~DxgiCapture() override;
 
     bool initialize(HWND targetWindow = nullptr);
@@ -37,6 +37,7 @@ private:
 
     int m_regionW;
     int m_regionH;
+    int m_monitorIndex;
     RECT m_region{};
     bool m_ready = false;
 

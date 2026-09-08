@@ -77,8 +77,8 @@ Output: `build\UniverseAi.exe` + `onnxruntime.dll`, `interception.dll`,
 build\UniverseAi.exe
 ```
 
-- Capture uses the primary display center by default. Set an exact title in
-  SETUP -> Target Window to center on a specific game client area.
+- Capture uses the center of the selected display by default. Pick the display
+  in SETUP -> Display (switching restarts the capture pipeline).
 - Tracking and the FOV debug window start off for safety. Use `Insert` to hide
   or reopen the control overlay.
 - The maximum FPS setting is a ceiling rather than a guarantee. `SCREEN` and

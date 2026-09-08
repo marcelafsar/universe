@@ -19,7 +19,7 @@ nlohmann::json Settings::toJson() const
             {"captureWidth", captureWidth},
             {"captureHeight", captureHeight},
             {"autoGameDetection", autoGameDetection},
-            {"targetWindowTitle", targetWindowTitle},
+            {"monitorIndex", monitorIndex},
             {"targetWindowClass", targetWindowClass},
             {"dllHookingOptimizations", dllHookingOptimizations},
         }},
@@ -54,6 +54,13 @@ nlohmann::json Settings::toJson() const
             {"showHeadDot", showHeadDot},
             {"streamProof", streamProof},
             {"uiTheme", uiTheme},
+            {"uiSounds", uiSounds},
+            {"colorFovRing", colorFovRing},
+            {"colorBoxes", colorBoxes},
+            {"colorLockedBox", colorLockedBox},
+            {"colorTracer", colorTracer},
+            {"colorCrosshair", colorCrosshair},
+            {"colorHeadDot", colorHeadDot},
         }},
         {"performance", {
             {"vsync", vsync},
@@ -85,7 +92,7 @@ void Settings::fromJson(const nlohmann::json& j)
         if (c.contains("captureWidth")) captureWidth = c["captureWidth"].get<int>();
         if (c.contains("captureHeight")) captureHeight = c["captureHeight"].get<int>();
         if (c.contains("autoGameDetection")) autoGameDetection = c["autoGameDetection"].get<bool>();
-        if (c.contains("targetWindowTitle")) targetWindowTitle = c["targetWindowTitle"].get<std::string>();
+        if (c.contains("monitorIndex")) monitorIndex = c["monitorIndex"].get<int>();
         if (c.contains("targetWindowClass")) targetWindowClass = c["targetWindowClass"].get<std::string>();
         if (c.contains("dllHookingOptimizations")) dllHookingOptimizations = c["dllHookingOptimizations"].get<bool>();
     }
@@ -125,6 +132,13 @@ void Settings::fromJson(const nlohmann::json& j)
         if (v.contains("showHeadDot")) showHeadDot = v["showHeadDot"].get<bool>();
         if (v.contains("streamProof")) streamProof = v["streamProof"].get<bool>();
         if (v.contains("uiTheme")) uiTheme = v["uiTheme"].get<int>();
+        if (v.contains("uiSounds")) uiSounds = v["uiSounds"].get<bool>();
+        if (v.contains("colorFovRing")) colorFovRing = v["colorFovRing"].get<uint32_t>();
+        if (v.contains("colorBoxes")) colorBoxes = v["colorBoxes"].get<uint32_t>();
+        if (v.contains("colorLockedBox")) colorLockedBox = v["colorLockedBox"].get<uint32_t>();
+        if (v.contains("colorTracer")) colorTracer = v["colorTracer"].get<uint32_t>();
+        if (v.contains("colorCrosshair")) colorCrosshair = v["colorCrosshair"].get<uint32_t>();
+        if (v.contains("colorHeadDot")) colorHeadDot = v["colorHeadDot"].get<uint32_t>();
     }
     if (j.contains("performance"))
     {
@@ -150,7 +164,7 @@ void Settings::fromJson(const nlohmann::json& j)
     // square that is captured, inferred, previewed and targeted. Legacy
     // configs used an unrelated 500x500 capture and treated FOV as a radius,
     // which made the UI disagree with what tracking actually saw.
-    fovSize = std::clamp(fovSize, 160, 640);
+    fovSize = std::clamp(fovSize, 10, 600);
     captureWidth = fovSize;
     captureHeight = fovSize;
     trackingSpeed = std::clamp(trackingSpeed, 1, 300);
@@ -164,6 +178,7 @@ void Settings::fromJson(const nlohmann::json& j)
     fpsCap = std::clamp(fpsCap, 30, 1000);
     triggerDelayMs = std::clamp(triggerDelayMs, 0, 250);
     uiTheme = std::clamp(uiTheme, 0, 3);
+    monitorIndex = std::max(0, monitorIndex);
 
     if (version < 3)
     {

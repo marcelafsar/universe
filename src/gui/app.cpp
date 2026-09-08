@@ -3,6 +3,7 @@
 #include "gui/ui.h"
 #include "aim/aim_point.h"
 #include "input/input_factory.h"
+#include "input/interception_manager.h"
 #include "core/logger.h"
 #include "vision/overlay.h"
 #include "auth/keyauth_client.h"
@@ -18,6 +19,7 @@
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <mmsystem.h>
+#include <thread>
 #include <vector>
 #include <windowsx.h>
 
@@ -75,6 +77,13 @@ void drawLayerRect(std::vector<uint32_t>& pixels, int width, int height,
     drawLayerLine(pixels, width, height, right, top, right, bottom, r, g, b, alpha, thickness);
     drawLayerLine(pixels, width, height, right, bottom, left, bottom, r, g, b, alpha, thickness);
     drawLayerLine(pixels, width, height, left, bottom, left, top, r, g, b, alpha, thickness);
+}
+
+inline void argbToRgb(uint32_t argb, uint8_t& r, uint8_t& g, uint8_t& b)
+{
+    r = static_cast<uint8_t>(argb >> 16);
+    g = static_cast<uint8_t>(argb >> 8);
+    b = static_cast<uint8_t>(argb);
 }
 
 void drawFrameLabel(Frame& frame, const std::string& text)
@@ -355,7 +364,7 @@ bool App::createDebugWindow()
     if (!RegisterClassExW(&m_debugWc))
         return false;
 
-    const int side = std::clamp(settings.fovSize, 160, 640);
+    const int side = std::clamp(settings.fovSize, 10, 600);
     RECT rect{ 0, 0, side, side };
     AdjustWindowRectEx(&rect, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE,
                        WS_EX_TOOLWINDOW | WS_EX_TOPMOST);
@@ -432,7 +441,7 @@ void App::resizeDebugWindow(int side)
 {
     if (!m_debugHwnd || !m_debugSwapChain || side == m_debugSide)
         return;
-    side = std::clamp(side, 160, 640);
+    side = std::clamp(side, 10, 600);
     m_debugSwapChain->ResizeBuffers(0, static_cast<UINT>(side), static_cast<UINT>(side), DXGI_FORMAT_UNKNOWN, 0);
     RECT rect{ 0, 0, side, side };
     AdjustWindowRectEx(&rect, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_TOOLWINDOW);
@@ -474,7 +483,7 @@ void App::setStreamProof(bool enabled)
 
 void App::updateFovSize(int side)
 {
-    side = std::clamp(side, 160, 640);
+    side = std::clamp(side, 10, 600);
     settings.fovSize = side;
     settings.captureWidth = side;
     settings.captureHeight = side;
@@ -514,6 +523,12 @@ void App::renderDebugWindow()
         opts.showCrosshair = settings.showCrosshair;
         opts.showHeadDot = settings.showHeadDot;
         opts.opacity = settings.overlayOpacity;
+        opts.boxColor = settings.colorBoxes;
+        opts.targetColor = settings.colorLockedBox;
+        opts.tracerColor = settings.colorTracer;
+        opts.fovColor = settings.colorFovRing;
+        opts.crosshairColor = settings.colorCrosshair;
+        opts.headDotColor = settings.colorHeadDot;
         opts.fovPixels = std::max(1, std::min(frame.width, frame.height) / 2 - 2);
         opts.targetIndex = pipeline->lockedTarget();
         opts.centerX = frame.width * 0.5f;
@@ -577,7 +592,7 @@ void App::renderFovOverlay()
     int captureH = region.bottom - region.top;
     if (captureW <= 0 || captureH <= 0)
     {
-        captureW = captureH = std::clamp(settings.fovSize, 160, 640);
+        captureW = captureH = std::clamp(settings.fovSize, 10, 600);
         const int cx = GetSystemMetrics(SM_CXSCREEN) / 2;
         const int cy = GetSystemMetrics(SM_CYSCREEN) / 2;
         region = { cx - captureW / 2, cy - captureH / 2, cx + captureW / 2, cy + captureH / 2 };
@@ -624,6 +639,19 @@ void App::renderFovOverlay()
     std::vector<uint32_t> pixels(static_cast<size_t>(width) * height, 0);
     const uint8_t alpha = static_cast<uint8_t>(std::clamp(settings.overlayOpacity, 0.1f, 1.0f) * 235.0f);
 
+    uint8_t ringR, ringG, ringB;
+    uint8_t crossR, crossG, crossB;
+    uint8_t boxR, boxG, boxB;
+    uint8_t lockR, lockG, lockB;
+    uint8_t traceR, traceG, traceB;
+    uint8_t dotR, dotG, dotB;
+    argbToRgb(settings.colorFovRing, ringR, ringG, ringB);
+    argbToRgb(settings.colorCrosshair, crossR, crossG, crossB);
+    argbToRgb(settings.colorBoxes, boxR, boxG, boxB);
+    argbToRgb(settings.colorLockedBox, lockR, lockG, lockB);
+    argbToRgb(settings.colorTracer, traceR, traceG, traceB);
+    argbToRgb(settings.colorHeadDot, dotR, dotG, dotB);
+
     if (settings.showFovRing)
     {
         const float cx = width * 0.5f;
@@ -645,7 +673,7 @@ void App::renderFovOverlay()
                 if (edge < 1.65f)
                 {
                     const float whiteCoverage = std::clamp(1.65f - edge, 0.0f, 1.0f);
-                    putLayerPixel(pixels, width, height, x, y, 255, 255, 255,
+                    putLayerPixel(pixels, width, height, x, y, ringR, ringG, ringB,
                                   static_cast<uint8_t>(alpha * whiteCoverage));
                 }
             }
@@ -657,13 +685,13 @@ void App::renderFovOverlay()
         const int cx = width / 2;
         const int cy = height / 2;
         drawLayerLine(pixels, width, height, cx - 8, cy, cx - 2, cy,
-                      255, 255, 255, alpha, 1);
+                      crossR, crossG, crossB, alpha, 1);
         drawLayerLine(pixels, width, height, cx + 2, cy, cx + 8, cy,
-                      255, 255, 255, alpha, 1);
+                      crossR, crossG, crossB, alpha, 1);
         drawLayerLine(pixels, width, height, cx, cy - 8, cx, cy - 2,
-                      255, 255, 255, alpha, 1);
+                      crossR, crossG, crossB, alpha, 1);
         drawLayerLine(pixels, width, height, cx, cy + 2, cx, cy + 8,
-                      255, 255, 255, alpha, 1);
+                      crossR, crossG, crossB, alpha, 1);
     }
 
     std::vector<Detection> detections;
@@ -676,9 +704,9 @@ void App::renderFovOverlay()
         {
             const Detection& d = detections[i];
             const bool target = static_cast<int>(i) == locked;
-            const uint8_t r = target ? 255 : 119;
-            const uint8_t g = target ? 111 : 177;
-            const uint8_t b = target ? 151 : 255;
+            const uint8_t r = target ? lockR : boxR;
+            const uint8_t g = target ? lockG : boxG;
+            const uint8_t b = target ? lockB : boxB;
             drawLayerRect(pixels, width, height,
                           pad + static_cast<int>(d.x), pad + static_cast<int>(d.y),
                           pad + static_cast<int>(d.x + d.width), pad + static_cast<int>(d.y + d.height),
@@ -691,7 +719,7 @@ void App::renderFovOverlay()
                 for (int oy = -2; oy <= 2; ++oy)
                     for (int ox = -2; ox <= 2; ++ox)
                         if (ox * ox + oy * oy <= 4)
-                            putLayerPixel(pixels, width, height, hx + ox, hy + oy, r, g, b, alpha);
+                            putLayerPixel(pixels, width, height, hx + ox, hy + oy, dotR, dotG, dotB, alpha);
             }
         }
     }
@@ -701,7 +729,7 @@ void App::renderFovOverlay()
         const ResolvedAimPoint point = resolveAimPoint(d, settings);
         drawLayerLine(pixels, width, height, width / 2, height / 2,
                       pad + static_cast<int>(point.x), pad + static_cast<int>(point.y),
-                      255, 255, 255, alpha, 2);
+                      traceR, traceG, traceB, alpha, 2);
     }
 
     BITMAPINFO bmi{};
@@ -842,6 +870,47 @@ void App::useDefaultModel()
     settings.modelPath = "reference-best.fp16.onnx";
     requestPipelineRestart();
     Logger::info("Selected default reference FP16 model");
+}
+
+std::string App::interceptionStatus()
+{
+    return InterceptionManager::statusText();
+}
+
+bool App::interceptionReady()
+{
+    return InterceptionManager::status() == InterceptionManager::Status::Ready ||
+           (input && input->isReady());
+}
+
+void App::refreshInterceptionDriver(bool allowInstall)
+{
+    const std::filesystem::path dir = exeDir;
+    std::thread([dir, allowInstall] {
+        InterceptionManager::ensureInstalled(dir, allowInstall);
+    }).detach();
+}
+
+bool App::testInterceptionMove(std::string& detail)
+{
+    // Prefer the live pipeline input when it is ready so the test exercises
+    // the exact path aim moves use. Otherwise probe via the manager.
+    if (input && input->isReady())
+    {
+        POINT before{};
+        POINT after{};
+        GetCursorPos(&before);
+        input->moveRelative(50, 0);
+        Sleep(120);
+        GetCursorPos(&after);
+        char buf[128]{};
+        std::snprintf(buf, sizeof(buf), "Driver move sent (+50,+0). Cursor %+d,%+d.",
+                      after.x - before.x, after.y - before.y);
+        detail = buf;
+        Logger::info(std::string("interception: UI test move -> ") + detail);
+        return true;
+    }
+    return InterceptionManager::testMove50px(exeDir, detail);
 }
 
 void App::restartPipeline()
@@ -1013,6 +1082,16 @@ int App::run()
                 Logger::error("app: failed to create authenticated FOV debug window");
             if (!m_fovHwnd && !createFovOverlay())
                 Logger::error("app: failed to create authenticated visual overlay");
+
+            // Post-auth gate: silent driver health check in the background
+            // (stages <exe>/interception/, never installs). Installing stays
+            // an explicit UI action so no UAC prompt appears uninvited.
+            {
+                const std::filesystem::path dir = exeDir;
+                std::thread([dir] {
+                    InterceptionManager::ensureInstalled(dir, false);
+                }).detach();
+            }
 
             auto inputBackend = createInput(settings);
             pipeline->setInput(inputBackend.get());

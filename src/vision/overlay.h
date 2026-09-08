@@ -21,6 +21,9 @@ struct OverlayOptions
     uint32_t boxColor = 0xFF77B1FF;        // arctic blue, ARGB
     uint32_t targetColor = 0xFFFF6F97;     // locked target
     uint32_t tracerColor = 0xFFFFFFFF;     // white
+    uint32_t fovColor = 0xFFFFFFFF;        // FOV ring
+    uint32_t crosshairColor = 0xFFFFFFFF;  // crosshair ticks
+    uint32_t headDotColor = 0xFFFF6F97;    // head marker dot
     int fovPixels = 240;
     int targetIndex = -1;                  // index into detections of locked target
     float centerX = 0;                     // crosshair position in frame coords

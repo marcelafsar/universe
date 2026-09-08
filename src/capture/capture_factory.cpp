@@ -12,7 +12,7 @@ std::unique_ptr<GameCapture> createCapture(const Settings& settings)
         settings.screenHeight,
         settings.captureWidth,
         settings.captureHeight,
-        settings.targetWindowTitle);
+        settings.monitorIndex);
 
     if (settings.captureMethod == "obs")
         Logger::info("Capture method: obs (OBS hook)");

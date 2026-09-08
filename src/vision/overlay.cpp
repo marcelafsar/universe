@@ -113,17 +113,17 @@ void drawOverlay(Frame& frame, const std::vector<Detection>& detections, const O
                    static_cast<int>(opts.centerX),
                    static_cast<int>(opts.centerY),
                    opts.fovPixels,
-                   0xFFFFFFFF, opts.opacity * 0.9f);
+                   opts.fovColor, opts.opacity * 0.9f);
     }
 
     if (opts.showCrosshair)
     {
         const int cx = static_cast<int>(opts.centerX);
         const int cy = static_cast<int>(opts.centerY);
-        drawLine(frame, cx - 7, cy, cx - 2, cy, 0xFFFFFFFF, opts.opacity, 1);
-        drawLine(frame, cx + 2, cy, cx + 7, cy, 0xFFFFFFFF, opts.opacity, 1);
-        drawLine(frame, cx, cy - 7, cx, cy - 2, 0xFFFFFFFF, opts.opacity, 1);
-        drawLine(frame, cx, cy + 2, cx, cy + 7, 0xFFFFFFFF, opts.opacity, 1);
+        drawLine(frame, cx - 7, cy, cx - 2, cy, opts.crosshairColor, opts.opacity, 1);
+        drawLine(frame, cx + 2, cy, cx + 7, cy, opts.crosshairColor, opts.opacity, 1);
+        drawLine(frame, cx, cy - 7, cx, cy - 2, opts.crosshairColor, opts.opacity, 1);
+        drawLine(frame, cx, cy + 2, cx, cy + 7, opts.crosshairColor, opts.opacity, 1);
     }
 
     for (size_t i = 0; i < detections.size(); ++i)
@@ -143,7 +143,7 @@ void drawOverlay(Frame& frame, const std::vector<Detection>& detections, const O
             {
                 const int hx = static_cast<int>(d.centerX() + opts.aimOffsetX);
                 const int hy = static_cast<int>(d.y + d.height * opts.aimHeightRatio + opts.aimOffsetY);
-                drawCircle(frame, hx, hy, 3, color, opts.opacity);
+                drawCircle(frame, hx, hy, 3, opts.headDotColor, opts.opacity);
             }
         }
 

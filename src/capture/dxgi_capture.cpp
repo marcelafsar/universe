@@ -1,5 +1,6 @@
 #include "capture/dxgi_capture.h"
 
+#include "capture/game_capture.h"
 #include "core/logger.h"
 
 #include <d3d11.h>
@@ -23,9 +24,10 @@ HRESULT hrFromLastError()
 
 } // namespace
 
-DxgiCapture::DxgiCapture(int regionWidth, int regionHeight)
+DxgiCapture::DxgiCapture(int regionWidth, int regionHeight, int monitorIndex)
     : m_regionW(regionWidth > 0 ? regionWidth : 500),
-      m_regionH(regionHeight > 0 ? regionHeight : 500)
+      m_regionH(regionHeight > 0 ? regionHeight : 500),
+      m_monitorIndex(std::max(0, monitorIndex))
 {
 }
 
@@ -73,9 +75,12 @@ bool DxgiCapture::findOutput()
     dxgiDevice->Release();
     if (FAILED(hr)) return false;
 
-    // Primary monitor output (index 0). Most aim setups use the primary display.
+    // Duplicate the selected monitor's output (index 0 = primary).
+    // Falls back to output 0 when the index is out of range.
     IDXGIOutput* output = nullptr;
-    hr = adapter->EnumOutputs(0, &output);
+    hr = adapter->EnumOutputs(static_cast<UINT>(m_monitorIndex), &output);
+    if (FAILED(hr))
+        hr = adapter->EnumOutputs(0, &output);
     adapter->Release();
     if (FAILED(hr)) return false;
 
@@ -98,9 +103,9 @@ bool DxgiCapture::initialize(HWND targetWindow)
     if (!createDevice())
         return false;
 
-    // Determine the region: center of the target window's client rect, or
-    // center of the primary monitor.
-    RECT regionSource{ 0, 0, 1920, 1080 };
+    // Determine the region: center of the selected monitor, or center of
+    // the target window's client rect when one is passed explicitly.
+    RECT regionSource = monitorRect(m_monitorIndex);
 
     if (targetWindow && IsWindow(targetWindow))
     {
@@ -113,12 +118,6 @@ bool DxgiCapture::initialize(HWND targetWindow)
         regionSource.right = origin.x + client.right;
         regionSource.bottom = origin.y + client.bottom;
     }
-    else
-    {
-        const int sw = GetSystemMetrics(SM_CXSCREEN);
-        const int sh = GetSystemMetrics(SM_CYSCREEN);
-        regionSource = { 0, 0, sw, sh };
-    }
 
     const int cx = (regionSource.left + regionSource.right) / 2;
     const int cy = (regionSource.top + regionSource.bottom) / 2;
@@ -128,14 +127,34 @@ bool DxgiCapture::initialize(HWND targetWindow)
     m_region.right = m_region.left + m_regionW;
     m_region.bottom = m_region.top + m_regionH;
 
-    if (m_region.left < 0) { m_region.right -= m_region.left; m_region.left = 0; }
-    if (m_region.top < 0) { m_region.bottom -= m_region.top; m_region.top = 0; }
-
-    // Clamp to desktop bounds (region may end up smaller than requested at edges).
-    const int sw = GetSystemMetrics(SM_CXSCREEN);
-    const int sh = GetSystemMetrics(SM_CYSCREEN);
-    if (m_region.right > sw) { m_region.right = sw; m_region.left = sw - m_regionW; }
-    if (m_region.bottom > sh) { m_region.bottom = sh; m_region.top = sh - m_regionH; }
+    // Clamp to the selected monitor's bounds (negative offsets happen with
+    // left/above secondary displays, so clamp against the monitor rect, not
+    // against a zero origin).
+    const RECT bounds = monitorRect(m_monitorIndex);
+    const int boundW = bounds.right - bounds.left;
+    const int boundH = bounds.bottom - bounds.top;
+    if (m_regionW > boundW) m_regionW = boundW;
+    if (m_regionH > boundH) m_regionH = boundH;
+    if (m_region.left < bounds.left)
+    {
+        m_region.right += bounds.left - m_region.left;
+        m_region.left = bounds.left;
+    }
+    if (m_region.top < bounds.top)
+    {
+        m_region.bottom += bounds.top - m_region.top;
+        m_region.top = bounds.top;
+    }
+    if (m_region.right > bounds.right)
+    {
+        m_region.left -= m_region.right - bounds.right;
+        m_region.right = bounds.right;
+    }
+    if (m_region.bottom > bounds.bottom)
+    {
+        m_region.top -= m_region.bottom - bounds.bottom;
+        m_region.bottom = bounds.bottom;
+    }
     m_regionW = m_region.right - m_region.left;
     m_regionH = m_region.bottom - m_region.top;
 
@@ -271,16 +290,20 @@ bool DxgiCapture::resizeRegion(int width, int height)
     if (width == m_regionW && height == m_regionH)
         return true;
 
-    const int screenW = GetSystemMetrics(SM_CXSCREEN);
-    const int screenH = GetSystemMetrics(SM_CYSCREEN);
-    width = std::clamp(width, 1, screenW);
-    height = std::clamp(height, 1, screenH);
+    // Resize around the current center, clamped to the selected monitor.
+    const RECT bounds = monitorRect(m_monitorIndex);
+    const int boundW = bounds.right - bounds.left;
+    const int boundH = bounds.bottom - bounds.top;
+    width = std::clamp(width, 1, boundW);
+    height = std::clamp(height, 1, boundH);
 
     const int cx = (m_region.left + m_region.right) / 2;
     const int cy = (m_region.top + m_region.bottom) / 2;
     RECT next{};
-    next.left = std::clamp(cx - width / 2, 0, screenW - width);
-    next.top = std::clamp(cy - height / 2, 0, screenH - height);
+    next.left = std::clamp(cx - width / 2, static_cast<int>(bounds.left),
+                           static_cast<int>(bounds.right) - width);
+    next.top = std::clamp(cy - height / 2, static_cast<int>(bounds.top),
+                          static_cast<int>(bounds.bottom) - height);
     next.right = next.left + width;
     next.bottom = next.top + height;
 

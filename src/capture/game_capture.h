@@ -5,9 +5,25 @@
 #include <windows.h>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace ua
 {
+
+// One physical display. Index 0 is always the primary monitor.
+struct MonitorInfo
+{
+    RECT rect{};
+    std::string label; // e.g. "1: 1920x1080 (primary)"
+    bool primary = false;
+};
+
+// Enumerates displays via EnumDisplayMonitors, primary first.
+std::vector<MonitorInfo> listMonitors();
+
+// Screen-space rect of monitor `index`; falls back to the primary display
+// when the index is out of range (unplugged monitor, stale config).
+RECT monitorRect(int index);
 
 // OBS game-capture style wrapper.
 //
@@ -25,7 +41,7 @@ class GameCapture
 {
 public:
     GameCapture(int screenWidth, int screenHeight, int captureWidth, int captureHeight,
-                const std::string& targetWindow);
+                int monitorIndex);
 
     bool initialize();
     bool isReady() const;
@@ -42,16 +58,12 @@ public:
     // zero-copy grabs.
     ICaptureSource& source() { return *m_source; }
 
-    // Auto game detection: find the foreground game window to center the
-    // capture region on its client area.
-    HWND findGameWindow() const;
-
 private:
     int m_screenW;
     int m_screenH;
     int m_captureW;
     int m_captureH;
-    std::string m_targetWindow;
+    int m_monitorIndex;
 
     std::unique_ptr<ICaptureSource> m_source;
 };

@@ -158,6 +158,7 @@ add_executable(UniverseAi WIN32
 
     src/input/iinput.h
     src/input/interception_input.h src/input/interception_input.cpp
+    src/input/interception_manager.h src/input/interception_manager.cpp
     src/input/input_factory.h      src/input/input_factory.cpp
 
     src/aim/aim_controller.h  src/aim/aim_controller.cpp
@@ -169,6 +170,7 @@ add_executable(UniverseAi WIN32
 
     src/gui/app.h      src/gui/app.cpp
     src/gui/ui.h       src/gui/ui.cpp
+    src/gui/sound_fx.h src/gui/sound_fx.cpp
 )
 
 target_include_directories(UniverseAi PRIVATE src)
@@ -209,6 +211,20 @@ add_custom_command(TARGET UniverseAi POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${UA_THIRD_PARTY}/interception/interception.dll
         $<TARGET_FILE_DIR:UniverseAi>
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        $<TARGET_FILE_DIR:UniverseAi>/interception
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${UA_THIRD_PARTY}/interception/interception.dll
+        $<TARGET_FILE_DIR:UniverseAi>/interception
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/refrence/install-interception.exe
+        $<TARGET_FILE_DIR:UniverseAi>/interception
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/refrence/INSTALLER.exe
+        $<TARGET_FILE_DIR:UniverseAi>/interception
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/refrence/interception.dll
+        $<TARGET_FILE_DIR:UniverseAi>/interception/interception-reference.dll
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${UA_THIRD_PARTY}/models/best.onnx
         $<TARGET_FILE_DIR:UniverseAi>

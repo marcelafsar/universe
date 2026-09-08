@@ -71,6 +71,7 @@ private:
     IInput* m_input = nullptr;
 
     std::atomic<int> m_lockedIndex{ -1 };
+    int m_lockedSlot = -1; // last tick's target slot; survives detector misses
     float m_smoothDx = 0.0f;
     float m_smoothDy = 0.0f;
     float m_filteredAimX = 0.0f;
