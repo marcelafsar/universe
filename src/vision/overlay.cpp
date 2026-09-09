@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 
@@ -101,6 +102,39 @@ void drawLine(Frame& f, int x1, int y1, int x2, int y2, uint32_t argb, float opa
 }
 
 } // namespace
+
+uint64_t overlayVisualKey(const Settings& settings, int captureW, int captureH)
+{
+    uint64_t key = 1469598103934665603ull;
+    const auto mix = [&key](uint64_t value) {
+        key ^= value;
+        key *= 1099511628211ull;
+    };
+    // Lock FOV first: with a fixed 300 context the capture size never moves,
+    // so this entry is what makes lock edits redraw immediately.
+    mix(static_cast<uint64_t>(std::clamp(settings.fovSize, 10, 600)));
+    mix(settings.showFovRing);
+    mix(settings.enhancedLowFov);
+    mix(settings.showContextWindowFov);
+    mix(settings.showCrosshair);
+    mix(settings.showTargetBoxes);
+    mix(settings.showTracerLines);
+    mix(settings.showHeadDot);
+    mix(static_cast<uint64_t>(settings.aimZone));
+    mix(static_cast<uint64_t>(settings.aimOffsetX + 150));
+    mix(static_cast<uint64_t>(settings.aimOffsetY + 150));
+    mix(static_cast<uint64_t>(std::lround(settings.overlayOpacity * 100.0f)));
+    mix(static_cast<uint64_t>(settings.colorFovRing));
+    mix(static_cast<uint64_t>(settings.colorBoxes));
+    mix(static_cast<uint64_t>(settings.colorLockedBox));
+    mix(static_cast<uint64_t>(settings.colorTracer));
+    mix(static_cast<uint64_t>(settings.colorCrosshair));
+    mix(static_cast<uint64_t>(settings.colorHeadDot));
+    mix(static_cast<uint64_t>(settings.colorContextRing));
+    mix(static_cast<uint64_t>(captureW));
+    mix(static_cast<uint64_t>(captureH));
+    return key;
+}
 
 void drawOverlay(Frame& frame, const std::vector<Detection>& detections, const OverlayOptions& opts)
 {

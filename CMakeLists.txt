@@ -255,6 +255,13 @@ if(WIN32 AND UA_USE_DIRECTML)
             $<TARGET_FILE_DIR:UniverseAi>)
 endif()
 
+# Developer smoke tests + the distribution inference check. These are
+# verification tools only and are NEVER staged into the release package.
+# Configure with -DUA_BUILD_TESTS=OFF for a production tree that does not
+# even build them.
+option(UA_BUILD_TESTS "Build developer smoke tests and dist_check" ON)
+
+if(UA_BUILD_TESTS)
 # Lightweight regression test for semantic aim zones and direct pixel offsets.
 add_executable(aim_controller_smoke
     tests/aim_controller_smoke.cpp
@@ -270,9 +277,85 @@ target_compile_definitions(aim_controller_smoke PRIVATE
 add_executable(low_fov_smoke
     tests/low_fov_smoke.cpp
     src/aim/aim_controller.cpp
+    src/vision/overlay.cpp
     src/core/config.cpp
     src/core/logger.cpp)
 target_include_directories(low_fov_smoke PRIVATE src)
 target_link_libraries(low_fov_smoke PRIVATE ua_json)
 target_compile_definitions(low_fov_smoke PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+
+# Proves the staged release files can load the production model and run one
+# inference on the normal user backend. Runs against dist/, never shipped.
+add_executable(dist_check
+    tests/dist_check.cpp
+    src/inference/onnx_engine.cpp
+    src/core/logger.cpp)
+target_include_directories(dist_check PRIVATE src)
+target_link_libraries(dist_check PRIVATE ua_onnxruntime)
+target_compile_definitions(dist_check PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+endif()
+
+# ============================================================
+# Release packaging: dist/UniverseAi/ holds ONLY audited runtime files.
+# The development build/ tree is never modified or distributed.
+# ============================================================
+set(UA_DIST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/dist/UniverseAi)
+set(UA_DIST_FILES_NOTE "allowlist: exe + load-time/delay-load DLLs + staged interception payload + production models")
+
+add_custom_target(package_universe DEPENDS UniverseAi
+    COMMENT "Staging clean release package in dist/UniverseAi (${UA_DIST_FILES_NOTE})"
+    # Fresh deterministic staging directory.
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${UA_DIST_DIR}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${UA_DIST_DIR}/interception
+    # Executable (Release).
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:UniverseAi>
+        ${UA_DIST_DIR}/
+    # ONNX Runtime: load-time import of UniverseAi.exe.
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${UA_ORT_NATIVE}/onnxruntime.dll
+        ${UA_DIST_DIR}/
+    # Driver-level mouse input: LoadLibrary'd at runtime, exe folder first.
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${UA_THIRD_PARTY}/interception/interception.dll
+        ${UA_DIST_DIR}/
+    # Staged interception payload: dll the input backend prefers, plus the
+    # two installer binaries the driver manager can elevate on demand.
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${UA_THIRD_PARTY}/interception/interception.dll
+        ${UA_DIST_DIR}/interception/
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/refrence/install-interception.exe
+        ${UA_DIST_DIR}/interception/
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/refrence/INSTALLER.exe
+        ${UA_DIST_DIR}/interception/
+    # Production models: FP16 primary + validated FP32 fallback the engine
+    # factory actually opens. best.onnx is a byte-duplicate of
+    # reference-best.onnx and best.engine needs an absent TensorRT SDK.
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/refrence/best.fp16.onnx
+        ${UA_DIST_DIR}/reference-best.fp16.onnx
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${UA_THIRD_PARTY}/models/best.onnx
+        ${UA_DIST_DIR}/reference-best.onnx
+)
+
+if(WIN32 AND UA_USE_DIRECTML)
+    # DirectML execution provider: delay-loaded by onnxruntime.dll on the
+    # normal GPU path. (onnxruntime_providers_shared.dll was audited by
+    # actually running inference without it: identical directml-gpu result,
+    # so it is deliberately NOT distributed.)
+    add_custom_command(TARGET package_universe PRE_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${UA_THIRD_PARTY}/directml/bin/x64-win/DirectML.dll
+            ${UA_DIST_DIR}/)
+endif()
+
+# Zip sibling: dist/UniverseAi.zip containing exactly dist/UniverseAi/.
+add_custom_target(package_universe_zip DEPENDS package_universe
+    COMMENT "Zipping dist/UniverseAi.zip"
+    COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_SOURCE_DIR}/dist
+        ${CMAKE_COMMAND} -E tar "cf" "UniverseAi.zip" --format=zip "UniverseAi")

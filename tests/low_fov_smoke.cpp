@@ -6,6 +6,7 @@
 #include "aim/aim_controller.h"
 #include "core/config.h"
 #include "vision/low_fov.h"
+#include "vision/overlay.h"
 
 #include <cmath>
 #include <cstdio>
@@ -44,14 +45,14 @@ ua::Detection makeBox(float x, float y, float w, float h, float conf = 0.9f)
     return d;
 }
 
-// Fixed 300 context, lock 120 -> center (150,150), lock radius 60.
+// Fixed 300 context, configurable lock -> center (150,150).
 struct Rig
 {
     RecordingInput input;
     ua::AimController controller;
     ua::Settings settings;
 
-    Rig()
+    explicit Rig(int lock = 120)
     {
         settings.trackingEnabled = true;
         settings.holdToActivate = false;
@@ -64,7 +65,7 @@ struct Rig
         settings.aimOffsetX = 0;
         settings.aimOffsetY = 0;
         settings.enhancedLowFov = true;
-        settings.fovSize = 120;
+        settings.fovSize = lock;
         controller.setInput(&input);
         controller.updateSettings(settings);
     }
@@ -207,6 +208,90 @@ int main()
         b.fromJson(j); // must not crash, must restore the real flags
         CHECK(b.enhancedLowFov == true);
         CHECK(b.showContextWindowFov == true);
+    }
+
+    // ---- overlay cache key tracks every visual input ----
+    // Regression test for the stuck-circle bug: with a fixed 300 context the
+    // capture size never moves, so the key MUST change on lock/visual edits
+    // or the overlay keeps drawing stale geometry.
+    {
+        ua::Settings s;
+        s.fovSize = 120;
+        s.enhancedLowFov = true;
+        s.showContextWindowFov = false;
+        const uint64_t base = ua::overlayVisualKey(s, 300, 300);
+        ua::Settings changed = s;
+        changed.fovSize = 140;
+        CHECK(ua::overlayVisualKey(changed, 300, 300) != base); // lock resize redraws
+        changed = s;
+        changed.showContextWindowFov = true;
+        CHECK(ua::overlayVisualKey(changed, 300, 300) != base); // viz toggle redraws
+        changed = s;
+        changed.colorFovRing = 0xFFFF0000u;
+        CHECK(ua::overlayVisualKey(changed, 300, 300) != base); // repaint redraws
+        CHECK(ua::overlayVisualKey(s, 300, 300) == base);       // stable otherwise
+        CHECK(ua::overlayVisualKey(s, 300, 300) == ua::overlayVisualKey(s, 300, 300));
+    }
+
+    // ---- eligibility follows live lock FOV with no reset ----
+    {
+        Rig rig; // lock 120 -> radius 60; point at dist 70 is outside
+        std::vector<ua::Detection> dets{ boxAtPoint(220, 150) };
+        int locked = -1;
+        for (int i = 0; i < 4; ++i)
+            locked = rig.tick(dets);
+        CHECK(locked == -1);
+        // Grow the lock live on the SAME controller (tracks survive).
+        rig.settings.fovSize = 160; // radius 80 > 70
+        rig.controller.updateSettings(rig.settings);
+        for (int i = 0; i < 3; ++i)
+            locked = rig.tick(dets);
+        CHECK(locked == 0); // same track, now eligible, no reset needed
+        // And shrinking below it drops eligibility again, immediately.
+        rig.settings.fovSize = 120;
+        rig.controller.updateSettings(rig.settings);
+        for (int i = 0; i < 2; ++i)
+            locked = rig.tick(dets);
+        CHECK(locked == -1);
+    }
+
+    // ---- acceptance: 100 -> 160 applies with NO toggle; toggle keeps 160 ----
+    // Mirrors the manual regression test exactly: the lock must resize on the
+    // FOV edit alone, and an Enhanced OFF/ON cycle must not jump or revert it.
+    {
+        Rig rig(100); // radius 50; point at dist 130 is outside
+        CHECK(ua::lowfov::contextSize(100, true) == 300);
+        std::vector<ua::Detection> dets{ boxAtPoint(280, 150) };
+        int locked = -1;
+        for (int i = 0; i < 4; ++i)
+            locked = rig.tick(dets);
+        CHECK(locked == -1);
+        // FOV edit only: no toggle, no reset, same controller/tracks.
+        // Radius 80 still excludes the point at dist 130: honest negative.
+        rig.settings.fovSize = 160;
+        rig.controller.updateSettings(rig.settings);
+        for (int i = 0; i < 3; ++i)
+            locked = rig.tick(dets);
+        CHECK(locked == -1); // still outside: 130 > 80, math is honest
+        // Grow past the point: radius 140 > 130 -> eligible immediately.
+        rig.settings.fovSize = 280;
+        rig.controller.updateSettings(rig.settings);
+        for (int i = 0; i < 3; ++i)
+            locked = rig.tick(dets);
+        CHECK(locked == 0);
+        CHECK(ua::lowfov::contextSize(280, true) == 300); // context untouched
+        // Toggle OFF: legacy path must use the CURRENT 280, not a stale 100.
+        rig.settings.enhancedLowFov = false;
+        rig.controller.updateSettings(rig.settings);
+        for (int i = 0; i < 4; ++i)
+            locked = rig.tick(dets);
+        CHECK(rig.input.dx != 0 || rig.input.dy != 0); // legacy moves at 280
+        // Toggle back ON: still 280, same point stays locked, no jump.
+        rig.settings.enhancedLowFov = true;
+        rig.controller.updateSettings(rig.settings);
+        for (int i = 0; i < 3; ++i)
+            locked = rig.tick(dets);
+        CHECK(locked == 0);
     }
 
     if (failures == 0)

@@ -46,6 +46,12 @@ inline bool shouldDrawContext(bool enhanced, bool showContextWindow)
     return enhanced && showContextWindow;
 }
 
+// Single diameter->radius conversion for every lock-FOV circle, so the
+// overlay and the eligibility math can never disagree on the scale.
+inline float radiusFor(int diameter)
+{
+    return std::max(1, diameter) * 0.5f;
+}
 // True when a target point (context-frame coords) lies inside the lock FOV:
 // a circle of lockFov diameter centered in the contextW x contextH frame.
 // The box itself may extend beyond the lock FOV; only the point matters.
@@ -53,7 +59,7 @@ inline bool pointInLockFov(float px, float py, int lockFov, int contextW, int co
 {
     const float cx = contextW * 0.5f;
     const float cy = contextH * 0.5f;
-    const float radius = std::max(1, lockFov) * 0.5f;
+    const float radius = radiusFor(lockFov);
     const float dx = px - cx;
     const float dy = py - cy;
     return (dx * dx + dy * dy) <= radius * radius;

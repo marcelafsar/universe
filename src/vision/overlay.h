@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/config.h"
 #include "core/detection.h"
 #include "core/frame.h"
 
@@ -36,6 +37,11 @@ struct OverlayOptions
     int aimOffsetX = 0;
     int aimOffsetY = 0;
 };
+
+// Change-detection key for the FOV overlay window. EVERYTHING the overlay
+// draws from must be mixed in here: any visual setting missing from this key
+// will look "stuck" until some unrelated change forces a redraw.
+uint64_t overlayVisualKey(const Settings& settings, int captureW, int captureH);
 
 // Draws boxes/tracer/FOV ring directly into a BGRA8 frame.
 void drawOverlay(Frame& frame, const std::vector<Detection>& detections, const OverlayOptions& opts);

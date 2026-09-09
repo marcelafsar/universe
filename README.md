@@ -71,6 +71,20 @@ scripts\build.bat release
 Output: `build\UniverseAi.exe` + `onnxruntime.dll`, `interception.dll`,
 `best.onnx`, `best.engine` copied next to the exe automatically.
 
+## Release package
+
+```bat
+scripts\package_release.bat
+```
+
+Builds Release, runs both smoke tests, stages an audited allowlist into
+`dist\UniverseAi\` (+ `dist\UniverseAi.zip`), then proves the staged files
+load the production model and infer on DirectML. The dev `build\` tree is
+never distributed. Developer tests can be skipped at configure time with
+`-DUA_BUILD_TESTS=OFF`. End users need the
+[Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+(x64) alongside the package.
+
 ## Run
 
 ```

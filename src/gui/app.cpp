@@ -7,6 +7,8 @@
 #include "input/interception_manager.h"
 #include "core/logger.h"
 #include "vision/overlay.h"
+#include "vision/low_fov.h"
+#include "capture/game_capture.h"
 #include "auth/keyauth_client.h"
 
 #include "imgui.h"
@@ -500,12 +502,22 @@ void App::updateFovSize(int side)
     settings.fovSize = side;
     settings.captureWidth = side;
     settings.captureHeight = side;
+    if (settings.debugDetectionLogging)
+    {
+        Logger::debug("[fov] UI=" + std::to_string(side) +
+                      " runtime=" + std::to_string(settings.fovSize) +
+                      " lockRadius=" + std::to_string(lowfov::radiusFor(side)) +
+                      " context=" + (settings.enhancedLowFov ? "300" : std::to_string(side)) +
+                      " enhanced=" + (settings.enhancedLowFov ? "on" : "off") +
+                      " showCtx=" + (settings.showContextWindowFov ? "on" : "off"));
+    }
     if (pipeline)
         pipeline->requestCaptureSize(side);
     resizeDebugWindow(side);
     m_lastDebugFrameSequence = 0;
     m_lastDebugDetectionSequence = 0;
     m_lastFovSequence = ~uint64_t{ 0 };
+    m_lastFovVisualKey = 0; // force the overlay to rebuild on the new size
 }
 
 void App::renderDebugWindow()
@@ -545,7 +557,8 @@ void App::renderDebugWindow()
         opts.contextColor = settings.colorContextRing;
         opts.fovPixels = std::max(1, std::min(frame.width, frame.height) / 2 - 2);
         if (settings.enhancedLowFov)
-            opts.lockFovPixels = std::max(1, pipeline->lockFovPx() / 2);
+            opts.lockFovPixels = static_cast<int>(std::lround(
+                lowfov::radiusFor(std::clamp(settings.fovSize, 10, 600))));
         else
             opts.lockFovPixels = 0;
         opts.showContextRing = settings.enhancedLowFov && settings.showContextWindowFov;
@@ -618,31 +631,21 @@ void App::renderFovOverlay()
     int captureH = region.bottom - region.top;
     if (captureW <= 0 || captureH <= 0)
     {
+        // Capture not ready yet (first frames): fall back to the configured
+        // lock FOV centered on the SELECTED monitor, never a zero rect.
         captureW = captureH = std::clamp(settings.fovSize, 10, 600);
-        const int cx = GetSystemMetrics(SM_CXSCREEN) / 2;
-        const int cy = GetSystemMetrics(SM_CYSCREEN) / 2;
+        const RECT monitor = monitorRect(settings.monitorIndex);
+        const int cx = (monitor.left + monitor.right) / 2;
+        const int cy = (monitor.top + monitor.bottom) / 2;
         region = { cx - captureW / 2, cy - captureH / 2, cx + captureW / 2, cy + captureH / 2 };
     }
 
     const uint64_t sequence = pipeline->detectionSequence();
     const int detectionCount = pipeline->detectionCount();
-    uint64_t visualKey = 1469598103934665603ull;
-    const auto mixVisual = [&visualKey](uint64_t value) {
-        visualKey ^= value;
-        visualKey *= 1099511628211ull;
-    };
-    mixVisual(settings.showFovRing);
-    mixVisual(settings.enhancedLowFov);
-    mixVisual(settings.showCrosshair);
-    mixVisual(settings.showTargetBoxes);
-    mixVisual(settings.showTracerLines);
-    mixVisual(settings.showHeadDot);
-    mixVisual(static_cast<uint64_t>(settings.aimZone));
-    mixVisual(static_cast<uint64_t>(settings.aimOffsetX + 150));
-    mixVisual(static_cast<uint64_t>(settings.aimOffsetY + 150));
-    mixVisual(static_cast<uint64_t>(std::lround(settings.overlayOpacity * 100.0f)));
-    mixVisual(static_cast<uint64_t>(captureW));
-    mixVisual(static_cast<uint64_t>(captureH));
+    // One shared key covers every visual input (lock FOV, toggles, paint).
+    // Missing entries here used to leave the overlay frozen until an
+    // unrelated toggle forced a redraw.
+    const uint64_t visualKey = overlayVisualKey(settings, captureW, captureH);
     const bool regionChanged = region.left != m_lastFovRegion.left || region.top != m_lastFovRegion.top ||
                                region.right != m_lastFovRegion.right || region.bottom != m_lastFovRegion.bottom;
     const bool visualChanged = visualKey != m_lastFovVisualKey;
@@ -683,8 +686,10 @@ void App::renderFovOverlay()
 
     const bool enhancedRings = settings.enhancedLowFov && pipeline->enhancedActive();
     const bool showContext = enhancedRings && settings.showContextWindowFov;
+    // Lock geometry derives straight from the live setting every frame —
+    // never from a capture-loop cache that can lag behind the slider.
     const float lockRadius = enhancedRings
-        ? std::max(1.0f, pipeline->lockFovPx() * 0.5f)
+        ? lowfov::radiusFor(std::clamp(settings.fovSize, 10, 600))
         : std::min(captureW, captureH) * 0.5f - 2.0f;
 
     if (settings.showFovRing)
@@ -699,7 +704,11 @@ void App::renderFovOverlay()
                 const float dx = (x + 0.5f) - cx;
                 const float dy = (y + 0.5f) - cy;
                 const float edge = std::abs(std::sqrt(dx * dx + dy * dy) - radius);
-                if (edge < 3.2f)
+                // The shadow belongs to the outer ring: skip it together with
+                // the ring itself, or its dark outline leaks the hidden
+                // context boundary.
+                const bool drawOuter = !enhancedRings || showContext;
+                if (drawOuter && edge < 3.2f)
                 {
                     const float shadowCoverage = std::clamp(3.2f - edge, 0.0f, 1.0f);
                     putLayerPixel(pixels, width, height, x, y, 10, 12, 18,
