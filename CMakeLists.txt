@@ -150,6 +150,7 @@ add_executable(UniverseAi WIN32
     src/vision/preprocess.h  src/vision/preprocess.cpp
     src/vision/postprocess.h src/vision/postprocess.cpp
     src/vision/overlay.h     src/vision/overlay.cpp
+    src/vision/crosshair.h   src/vision/crosshair.cpp
 
     src/inference/iengine.h
     src/inference/onnx_engine.h   src/inference/onnx_engine.cpp
@@ -278,11 +279,24 @@ add_executable(low_fov_smoke
     tests/low_fov_smoke.cpp
     src/aim/aim_controller.cpp
     src/vision/overlay.cpp
+    src/vision/crosshair.cpp
     src/core/config.cpp
     src/core/logger.cpp)
 target_include_directories(low_fov_smoke PRIVATE src)
 target_link_libraries(low_fov_smoke PRIVATE ua_json)
 target_compile_definitions(low_fov_smoke PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+
+# Crosshair settings/math regression (defaults, clamps, presets, geometry,
+# config round-trip). Developer-only, never packaged.
+add_executable(crosshair_smoke
+    tests/crosshair_smoke.cpp
+    src/vision/crosshair.cpp
+    src/core/config.cpp
+    src/core/logger.cpp)
+target_include_directories(crosshair_smoke PRIVATE src)
+target_link_libraries(crosshair_smoke PRIVATE ua_json)
+target_compile_definitions(crosshair_smoke PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 
 # Proves the staged release files can load the production model and run one

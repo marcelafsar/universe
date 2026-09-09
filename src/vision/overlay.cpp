@@ -103,6 +103,48 @@ void drawLine(Frame& f, int x1, int y1, int x2, int y2, uint32_t argb, float opa
 
 } // namespace
 
+// Crosshair backend for the debug preview: outline pass, then main pass,
+// from the same shared geometry the overlay and UI preview consume.
+void drawDisc(Frame& f, float cx, float cy, float radius, uint32_t argb, float opacity)
+{
+    const Pixel c = toPixel(argb);
+    const int r = static_cast<int>(std::ceil(radius));
+    const int x0 = static_cast<int>(std::floor(cx)) - r - 1;
+    const int y0 = static_cast<int>(std::floor(cy)) - r - 1;
+    for (int y = y0; y <= y0 + 2 * r + 2; ++y)
+        for (int x = x0; x <= x0 + 2 * r + 2; ++x)
+        {
+            const float dx = (x + 0.5f) - cx;
+            const float dy = (y + 0.5f) - cy;
+            if (dx * dx + dy * dy <= radius * radius)
+                setPixel(f, x, y, c, opacity);
+        }
+}
+
+void drawThickRing(Frame& f, float cx, float cy, float radius, float width,
+                   uint32_t argb, float opacity)
+{
+    const int passes = std::max(1, static_cast<int>(std::ceil(width)));
+    for (int i = 0; i < passes; ++i)
+        drawCircle(f, static_cast<int>(cx), static_cast<int>(cy),
+                   std::max(1, static_cast<int>(std::round(radius)) + i - passes / 2),
+                   argb, opacity);
+}
+
+void emitCrosshairFrame(Frame& f, const CrosshairGeometry& geo, float globalOpacity)
+{
+    for (const XHLine& line : geo.lines)
+        drawLine(f, static_cast<int>(std::lround(line.x1)), static_cast<int>(std::lround(line.y1)),
+                 static_cast<int>(std::lround(line.x2)), static_cast<int>(std::lround(line.y2)),
+                 line.color, line.opacity * globalOpacity,
+                 std::max(1, static_cast<int>(std::lround(line.width))));
+    for (const XHRing& ring : geo.rings)
+        drawThickRing(f, ring.cx, ring.cy, ring.radius, ring.width,
+                      ring.color, ring.opacity * globalOpacity);
+    for (const XHDot& dot : geo.dots)
+        drawDisc(f, dot.cx, dot.cy, dot.radius, dot.color, dot.opacity * globalOpacity);
+}
+
 uint64_t overlayVisualKey(const Settings& settings, int captureW, int captureH)
 {
     uint64_t key = 1469598103934665603ull;
@@ -116,7 +158,6 @@ uint64_t overlayVisualKey(const Settings& settings, int captureW, int captureH)
     mix(settings.showFovRing);
     mix(settings.enhancedLowFov);
     mix(settings.showContextWindowFov);
-    mix(settings.showCrosshair);
     mix(settings.showTargetBoxes);
     mix(settings.showTracerLines);
     mix(settings.showHeadDot);
@@ -128,9 +169,33 @@ uint64_t overlayVisualKey(const Settings& settings, int captureW, int captureH)
     mix(static_cast<uint64_t>(settings.colorBoxes));
     mix(static_cast<uint64_t>(settings.colorLockedBox));
     mix(static_cast<uint64_t>(settings.colorTracer));
-    mix(static_cast<uint64_t>(settings.colorCrosshair));
     mix(static_cast<uint64_t>(settings.colorHeadDot));
     mix(static_cast<uint64_t>(settings.colorContextRing));
+    // Custom crosshair: every field it draws from, or its edits go stale.
+    mix(settings.crosshair.enabled);
+    mix(static_cast<uint64_t>(settings.crosshair.style));
+    mix(static_cast<uint64_t>(std::lround(settings.crosshair.length * 100.0f)));
+    mix(static_cast<uint64_t>(std::lround(settings.crosshair.gap * 100.0f)));
+    mix(static_cast<uint64_t>(std::lround(settings.crosshair.thickness * 100.0f)));
+    mix(settings.crosshair.centerDot);
+    mix(static_cast<uint64_t>(std::lround(settings.crosshair.dotSize * 100.0f)));
+    mix(static_cast<uint64_t>(settings.crosshair.color));
+    mix(static_cast<uint64_t>(std::lround(settings.crosshair.opacity * 100.0f)));
+    mix(settings.crosshair.outline);
+    mix(static_cast<uint64_t>(std::lround(settings.crosshair.outlineThickness * 100.0f)));
+    mix(static_cast<uint64_t>(settings.crosshair.outlineColor));
+    mix(static_cast<uint64_t>(std::lround(settings.crosshair.outlineOpacity * 100.0f)));
+    mix(static_cast<uint64_t>(std::lround(settings.crosshair.circleRadius * 100.0f)));
+    mix(static_cast<uint64_t>(std::lround(settings.crosshair.rotation * 100.0f)));
+    mix(static_cast<uint64_t>(std::lround(settings.crosshair.offsetX * 100.0f)));
+    mix(static_cast<uint64_t>(std::lround(settings.crosshair.offsetY * 100.0f)));
+    mix(settings.crosshair.independentArms);
+    mix(static_cast<uint64_t>(settings.crosshair.topLength));
+    mix(static_cast<uint64_t>(settings.crosshair.bottomLength));
+    mix(static_cast<uint64_t>(settings.crosshair.leftLength));
+    mix(static_cast<uint64_t>(settings.crosshair.rightLength));
+    mix(settings.crosshair.separateDotColor);
+    mix(static_cast<uint64_t>(settings.crosshair.dotColor));
     mix(static_cast<uint64_t>(captureW));
     mix(static_cast<uint64_t>(captureH));
     return key;
@@ -169,16 +234,6 @@ void drawOverlay(Frame& frame, const std::vector<Detection>& detections, const O
         }
     }
 
-    if (opts.showCrosshair)
-    {
-        const int cx = static_cast<int>(opts.centerX);
-        const int cy = static_cast<int>(opts.centerY);
-        drawLine(frame, cx - 7, cy, cx - 2, cy, opts.crosshairColor, opts.opacity, 1);
-        drawLine(frame, cx + 2, cy, cx + 7, cy, opts.crosshairColor, opts.opacity, 1);
-        drawLine(frame, cx, cy - 7, cx, cy - 2, opts.crosshairColor, opts.opacity, 1);
-        drawLine(frame, cx, cy + 2, cx, cy + 7, opts.crosshairColor, opts.opacity, 1);
-    }
-
     for (size_t i = 0; i < detections.size(); ++i)
     {
         const Detection& d = detections[i];
@@ -209,6 +264,20 @@ void drawOverlay(Frame& frame, const std::vector<Detection>& detections, const O
                      static_cast<int>(d.y + d.height * opts.aimHeightRatio + opts.aimOffsetY),
                      opts.tracerColor, opts.opacity, 1);
         }
+    }
+
+    // Custom crosshair renders last (topmost). Same shared geometry as the
+    // overlay and preview; center is frame center plus the visual-only offset.
+    if (opts.showCustomCrosshair)
+    {
+        CrosshairSettings xhSettings = opts.crosshair;
+        sanitizeCrosshair(xhSettings);
+        const CrosshairDraw xh = buildCrosshair(
+            xhSettings,
+            opts.centerX + xhSettings.offsetX,
+            opts.centerY + xhSettings.offsetY);
+        emitCrosshairFrame(frame, xh.outline, opts.opacity);
+        emitCrosshairFrame(frame, xh.main, opts.opacity);
     }
 }
 

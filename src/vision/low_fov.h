@@ -24,18 +24,43 @@ struct Params
     int strongConfirmHits = 3;    // required hits for truncated/very large boxes
 };
 
-// Fixed AI context window (absolute FOV, not a multiplier). Defined once,
-// here; the lock FOV stays fully independent of it.
-constexpr int kEnhancedContextFov = 300;
+// Adaptive AI context tiers (absolute FOV, never multipliers). The context
+// must always fully contain the lock FOV, so it steps up as the user FOV
+// grows past each tier.
+constexpr int kContextSmall = 300;
+constexpr int kContextMedium = 600;
+constexpr int kContextLarge = 800;
+constexpr int kContextFallbackPadding = 200;
+
+// Fixed legacy alias kept for clarity at call sites that mean "base tier".
+constexpr int kEnhancedContextFov = kContextSmall;
+
+inline int enhancedContextFov(int lockFov)
+{
+    lockFov = std::max(1, lockFov);
+    int context;
+    if (lockFov <= kContextSmall)
+        context = kContextSmall;
+    else if (lockFov < kContextMedium)
+        context = kContextMedium;
+    else
+        context = kContextLarge;
+    // Hard invariant, including future sizes past the largest tier: the
+    // context is never smaller than the lock (exact tier hits like 300->300
+    // are the intended steady states; anything past its tier gets +200).
+    if (lockFov > context)
+        context = lockFov + kContextFallbackPadding;
+    return context;
+}
 
 // Context (AI) region side for a given lock FOV.
-// ON  -> fixed 300 context crop, whatever the lock FOV is.
+// ON  -> adaptive tiered context, whatever the lock FOV is.
 // OFF -> context equals the lock FOV (legacy behavior).
 inline int contextSize(int lockFov, bool enabled)
 {
     if (!enabled)
         return std::max(1, lockFov);
-    return kEnhancedContextFov;
+    return enhancedContextFov(lockFov);
 }
 
 // Render-only gate: the grey context ring is drawn only while enhanced

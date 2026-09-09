@@ -8,6 +8,7 @@
 #include "core/logger.h"
 #include "vision/overlay.h"
 #include "vision/low_fov.h"
+#include "vision/crosshair.h"
 #include "capture/game_capture.h"
 #include "auth/keyauth_client.h"
 
@@ -87,6 +88,90 @@ inline void argbToRgb(uint32_t argb, uint8_t& r, uint8_t& g, uint8_t& b)
     r = static_cast<uint8_t>(argb >> 16);
     g = static_cast<uint8_t>(argb >> 8);
     b = static_cast<uint8_t>(argb);
+}
+
+// Crosshair rasterizers for the layered overlay. Outline geometry is drawn
+// first, then main geometry over it, from one shared CrosshairDraw.
+void stampLayerSegment(std::vector<uint32_t>& pixels, int width, int height,
+                       const XHLine& line)
+{
+    const float half = line.width * 0.5f;
+    const float minX = std::min(line.x1, line.x2) - half - 1.0f;
+    const float maxX = std::max(line.x1, line.x2) + half + 1.0f;
+    const float minY = std::min(line.y1, line.y2) - half - 1.0f;
+    const float maxY = std::max(line.y1, line.y2) + half + 1.0f;
+    const float dx = line.x2 - line.x1;
+    const float dy = line.y2 - line.y1;
+    const float len2 = dx * dx + dy * dy;
+    uint8_t r, g, b;
+    argbToRgb(line.color, r, g, b);
+    const uint8_t a = static_cast<uint8_t>(std::clamp(line.opacity, 0.0f, 1.0f) * 255.0f);
+    for (int y = static_cast<int>(std::floor(minY)); y <= static_cast<int>(std::ceil(maxY)); ++y)
+    {
+        for (int x = static_cast<int>(std::floor(minX)); x <= static_cast<int>(std::ceil(maxX)); ++x)
+        {
+            float t = len2 > 0.0f ? ((x + 0.5f - line.x1) * dx + (y + 0.5f - line.y1) * dy) / len2 : 0.0f;
+            t = std::clamp(t, 0.0f, 1.0f);
+            const float px = line.x1 + dx * t - (x + 0.5f);
+            const float py = line.y1 + dy * t - (y + 0.5f);
+            if (px * px + py * py <= half * half)
+                putLayerPixel(pixels, width, height, x, y, r, g, b, a);
+        }
+    }
+}
+
+void stampLayerRing(std::vector<uint32_t>& pixels, int width, int height,
+                    const XHRing& ring)
+{
+    const float half = ring.width * 0.5f;
+    const float outer = ring.radius + half + 1.0f;
+    uint8_t r, g, b;
+    argbToRgb(ring.color, r, g, b);
+    const uint8_t a = static_cast<uint8_t>(std::clamp(ring.opacity, 0.0f, 1.0f) * 255.0f);
+    for (int y = static_cast<int>(std::floor(ring.cy - outer));
+         y <= static_cast<int>(std::ceil(ring.cy + outer)); ++y)
+    {
+        for (int x = static_cast<int>(std::floor(ring.cx - outer));
+             x <= static_cast<int>(std::ceil(ring.cx + outer)); ++x)
+        {
+            const float dx = (x + 0.5f) - ring.cx;
+            const float dy = (y + 0.5f) - ring.cy;
+            if (std::abs(std::sqrt(dx * dx + dy * dy) - ring.radius) <= half)
+                putLayerPixel(pixels, width, height, x, y, r, g, b, a);
+        }
+    }
+}
+
+void stampLayerDisc(std::vector<uint32_t>& pixels, int width, int height,
+                    const XHDot& dot)
+{
+    const float outer = dot.radius + 1.0f;
+    uint8_t r, g, b;
+    argbToRgb(dot.color, r, g, b);
+    const uint8_t a = static_cast<uint8_t>(std::clamp(dot.opacity, 0.0f, 1.0f) * 255.0f);
+    for (int y = static_cast<int>(std::floor(dot.cy - outer));
+         y <= static_cast<int>(std::ceil(dot.cy + outer)); ++y)
+    {
+        for (int x = static_cast<int>(std::floor(dot.cx - outer));
+             x <= static_cast<int>(std::ceil(dot.cx + outer)); ++x)
+        {
+            const float dx = (x + 0.5f) - dot.cx;
+            const float dy = (y + 0.5f) - dot.cy;
+            if (dx * dx + dy * dy <= dot.radius * dot.radius)
+                putLayerPixel(pixels, width, height, x, y, r, g, b, a);
+        }
+    }
+}
+
+void emitCrosshairLayer(std::vector<uint32_t>& pixels, int width, int height,
+                        const CrosshairGeometry& geo)
+{
+    for (const XHLine& line : geo.lines)
+        stampLayerSegment(pixels, width, height, line);
+    for (const XHRing& ring : geo.rings)
+        stampLayerRing(pixels, width, height, ring);
+    for (const XHDot& dot : geo.dots)
+        stampLayerDisc(pixels, width, height, dot);
 }
 
 void drawFrameLabel(Frame& frame, const std::string& text)
@@ -456,7 +541,9 @@ void App::resizeDebugWindow(int side)
 {
     if (!m_debugHwnd || !m_debugSwapChain || side == m_debugSide)
         return;
-    side = std::clamp(side, 10, 600);
+    // Wide clamp: follows the adaptive context tier (300/600/800+), which the
+    // render loop passes as the live frame width. Never the lock size here.
+    side = std::clamp(side, 10, 4096);
     m_debugSwapChain->ResizeBuffers(0, static_cast<UINT>(side), static_cast<UINT>(side), DXGI_FORMAT_UNKNOWN, 0);
     RECT rect{ 0, 0, side, side };
     AdjustWindowRectEx(&rect, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_TOOLWINDOW);
@@ -507,7 +594,9 @@ void App::updateFovSize(int side)
         Logger::debug("[fov] UI=" + std::to_string(side) +
                       " runtime=" + std::to_string(settings.fovSize) +
                       " lockRadius=" + std::to_string(lowfov::radiusFor(side)) +
-                      " context=" + (settings.enhancedLowFov ? "300" : std::to_string(side)) +
+                      " context=" + (settings.enhancedLowFov
+                                       ? std::to_string(lowfov::enhancedContextFov(side))
+                                       : std::to_string(side)) +
                       " enhanced=" + (settings.enhancedLowFov ? "on" : "off") +
                       " showCtx=" + (settings.showContextWindowFov ? "on" : "off"));
     }
@@ -516,6 +605,7 @@ void App::updateFovSize(int side)
     resizeDebugWindow(side);
     m_lastDebugFrameSequence = 0;
     m_lastDebugDetectionSequence = 0;
+    m_lastDebugVisualKey = 0;
     m_lastFovSequence = ~uint64_t{ 0 };
     m_lastFovVisualKey = 0; // force the overlay to rebuild on the new size
 }
@@ -527,9 +617,13 @@ void App::renderDebugWindow()
 
     const uint64_t currentFrameSequence = pipeline->frameSequence();
     const uint64_t currentDetectionSequence = pipeline->detectionSequence();
+    // Visual settings bypass the frame/detection change check (same lesson as
+    // the FOV overlay: a static scene must still repaint on a settings edit).
+    const uint64_t debugVisualKey = overlayVisualKey(settings, m_previewW, m_previewH);
     if (currentFrameSequence == 0 ||
         (currentFrameSequence == m_lastDebugFrameSequence &&
-         currentDetectionSequence == m_lastDebugDetectionSequence))
+         currentDetectionSequence == m_lastDebugDetectionSequence &&
+         debugVisualKey == m_lastDebugVisualKey))
         return;
 
     Frame frame;
@@ -545,14 +639,12 @@ void App::renderDebugWindow()
         opts.showBoxes = settings.showTargetBoxes;
         opts.showTracer = settings.showTracerLines;
         opts.showFovRing = settings.showFovRing;
-        opts.showCrosshair = settings.showCrosshair;
         opts.showHeadDot = settings.showHeadDot;
         opts.opacity = settings.overlayOpacity;
         opts.boxColor = settings.colorBoxes;
         opts.targetColor = settings.colorLockedBox;
         opts.tracerColor = settings.colorTracer;
         opts.fovColor = settings.colorFovRing;
-        opts.crosshairColor = settings.colorCrosshair;
         opts.headDotColor = settings.colorHeadDot;
         opts.contextColor = settings.colorContextRing;
         opts.fovPixels = std::max(1, std::min(frame.width, frame.height) / 2 - 2);
@@ -562,6 +654,8 @@ void App::renderDebugWindow()
         else
             opts.lockFovPixels = 0;
         opts.showContextRing = settings.enhancedLowFov && settings.showContextWindowFov;
+        opts.showCustomCrosshair = settings.crosshair.enabled;
+        opts.crosshair = settings.crosshair;
         opts.targetIndex = pipeline->lockedTarget();
         opts.centerX = frame.width * 0.5f;
         opts.centerY = frame.height * 0.5f;
@@ -590,6 +684,7 @@ void App::renderDebugWindow()
         return;
     m_lastDebugFrameSequence = currentFrameSequence;
     m_lastDebugDetectionSequence = currentDetectionSequence;
+    m_lastDebugVisualKey = debugVisualKey;
 
     ID3D11Texture2D* backBuffer = nullptr;
     if (SUCCEEDED(m_debugSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D),
@@ -617,8 +712,9 @@ void App::renderFovOverlay()
     if (!m_fovHwnd || !pipeline)
         return;
 
-    const bool anyVisual = settings.showFovRing || settings.showCrosshair ||
-                           settings.showTargetBoxes || settings.showTracerLines;
+    const bool anyVisual = settings.showFovRing ||
+                           settings.showTargetBoxes || settings.showTracerLines ||
+                           settings.crosshair.enabled;
     if (!anyVisual || !pipeline->captureReady())
     {
         if (IsWindowVisible(m_fovHwnd)) ShowWindow(m_fovHwnd, SW_HIDE);
@@ -670,14 +766,12 @@ void App::renderFovOverlay()
     const uint8_t alpha = static_cast<uint8_t>(std::clamp(settings.overlayOpacity, 0.1f, 1.0f) * 235.0f);
 
     uint8_t ringR, ringG, ringB;
-    uint8_t crossR, crossG, crossB;
     uint8_t boxR, boxG, boxB;
     uint8_t lockR, lockG, lockB;
     uint8_t traceR, traceG, traceB;
     uint8_t dotR, dotG, dotB;
     uint8_t ctxR, ctxG, ctxB;
     argbToRgb(settings.colorFovRing, ringR, ringG, ringB);
-    argbToRgb(settings.colorCrosshair, crossR, crossG, crossB);
     argbToRgb(settings.colorBoxes, boxR, boxG, boxB);
     argbToRgb(settings.colorLockedBox, lockR, lockG, lockB);
     argbToRgb(settings.colorTracer, traceR, traceG, traceB);
@@ -744,20 +838,6 @@ void App::renderFovOverlay()
         }
     }
 
-    if (settings.showCrosshair)
-    {
-        const int cx = width / 2;
-        const int cy = height / 2;
-        drawLayerLine(pixels, width, height, cx - 8, cy, cx - 2, cy,
-                      crossR, crossG, crossB, alpha, 1);
-        drawLayerLine(pixels, width, height, cx + 2, cy, cx + 8, cy,
-                      crossR, crossG, crossB, alpha, 1);
-        drawLayerLine(pixels, width, height, cx, cy - 8, cx, cy - 2,
-                      crossR, crossG, crossB, alpha, 1);
-        drawLayerLine(pixels, width, height, cx, cy + 2, cx, cy + 8,
-                      crossR, crossG, crossB, alpha, 1);
-    }
-
     std::vector<Detection> detections;
     uint64_t seq = 0;
     pipeline->latestDetections(detections, seq);
@@ -796,6 +876,20 @@ void App::renderFovOverlay()
         drawLayerLine(pixels, width, height, width / 2, height / 2,
                       pad + static_cast<int>(point.x), pad + static_cast<int>(point.y),
                       traceR, traceG, traceB, alpha, 2);
+    }
+
+    // Custom crosshair renders last so it stays clearly visible. Center is
+    // the overlay center plus the visual-only offset; detection/FOV centers
+    // are never touched.
+    if (settings.crosshair.enabled)
+    {
+        sanitizeCrosshair(settings.crosshair);
+        const CrosshairDraw xh = buildCrosshair(
+            settings.crosshair,
+            width * 0.5f + settings.crosshair.offsetX,
+            height * 0.5f + settings.crosshair.offsetY);
+        emitCrosshairLayer(pixels, width, height, xh.outline);
+        emitCrosshairLayer(pixels, width, height, xh.main);
     }
 
     BITMAPINFO bmi{};

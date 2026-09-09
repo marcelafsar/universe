@@ -1,8 +1,11 @@
 #pragma once
 
+#include "vision/crosshair.h"
+
 #include <string>
 #include <cstdint>
 #include <filesystem>
+#include <vector>
 #include <nlohmann/json.hpp>
 
 namespace ua
@@ -59,7 +62,6 @@ struct Settings
     bool showTracerLines = true;             // crosshair -> target line
     bool showTargetBoxes = true;             // bounding boxes from the model
     bool showFovRing = true;
-    bool showCrosshair = false;
     float overlayOpacity = 0.85f;            // 0..1
     bool showHeadDot = true;
     bool streamProof = true;                 // exclude UI/overlays from screen capture
@@ -70,9 +72,18 @@ struct Settings
     uint32_t colorBoxes = 0xFF77B1FF;        // non-locked target boxes
     uint32_t colorLockedBox = 0xFFFF6F97;    // locked target box
     uint32_t colorTracer = 0xFFFFFFFF;       // locked-target tracer line
-    uint32_t colorCrosshair = 0xFFFFFFFF;    // crosshair ticks
     uint32_t colorHeadDot = 0xFFFF6F97;      // head marker dot
     uint32_t colorContextRing = 0xFF8A93A3;  // AI context boundary ring
+
+    // ---- Custom crosshair (visual-only, never touches detection) ----
+    CrosshairSettings crosshair;             // live working set (rendered)
+    std::string crosshairProfile = "Default"; // selected profile snapshot
+    struct NamedCrosshair
+    {
+        std::string name;
+        CrosshairSettings settings;
+    };
+    std::vector<NamedCrosshair> crosshairCustom; // max 5, Default is built-in
 
     // ---- Performance ----
     bool vsync = false;

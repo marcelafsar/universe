@@ -109,6 +109,7 @@ private:
     int m_debugSide = 0;
     uint64_t m_lastDebugFrameSequence = 0;
     uint64_t m_lastDebugDetectionSequence = 0;
+    uint64_t m_lastDebugVisualKey = 0;
     HWND m_fovHwnd = nullptr;
     ULONGLONG m_lastFovRenderTick = 0;
     uint64_t m_lastFovSequence = ~uint64_t{ 0 };

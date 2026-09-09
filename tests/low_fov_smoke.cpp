@@ -294,6 +294,20 @@ int main()
         CHECK(locked == 0);
     }
 
+    // ---- adaptive context tiers: always bigger than the lock ----
+    CHECK(ua::lowfov::contextSize(100, true) == 300);
+    CHECK(ua::lowfov::contextSize(299, true) == 300);
+    CHECK(ua::lowfov::contextSize(300, true) == 300);
+    CHECK(ua::lowfov::contextSize(301, true) == 600);
+    CHECK(ua::lowfov::contextSize(400, true) == 600);
+    CHECK(ua::lowfov::contextSize(599, true) == 600);
+    CHECK(ua::lowfov::contextSize(600, true) == 800);
+    CHECK(ua::lowfov::contextSize(700, true) == 800);
+    CHECK(ua::lowfov::contextSize(900, true) == 1100); // fallback guard
+    for (int lock = 10; lock <= 1200; lock += 37)
+        CHECK(ua::lowfov::contextSize(lock, true) >= lock); // never smaller
+    CHECK(ua::lowfov::contextSize(400, false) == 400);     // OFF = lock
+
     if (failures == 0)
         std::printf("low_fov_smoke: all checks passed\n");
     else

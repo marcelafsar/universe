@@ -36,7 +36,7 @@ echo == Configuring (Release) ==
 if errorlevel 1 exit /b 1
 
 echo == Building (app + tests) ==
-"%CMAKE%" --build "%BUILD_DIR%" --target UniverseAi aim_controller_smoke low_fov_smoke dist_check
+"%CMAKE%" --build "%BUILD_DIR%" --target UniverseAi aim_controller_smoke low_fov_smoke crosshair_smoke dist_check
 if errorlevel 1 exit /b 1
 
 echo == Running smoke tests ==
@@ -48,6 +48,11 @@ if errorlevel 1 (
 "%BUILD_DIR%\low_fov_smoke.exe"
 if errorlevel 1 (
     echo [ERROR] low_fov_smoke failed.
+    exit /b 1
+)
+"%BUILD_DIR%\crosshair_smoke.exe"
+if errorlevel 1 (
+    echo [ERROR] crosshair_smoke failed.
     exit /b 1
 )
 

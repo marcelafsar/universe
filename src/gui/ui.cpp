@@ -507,7 +507,6 @@ void drawVisualOverlay(App* app)
         toggleRow("boxes", "Target boxes", nullptr, &s.showTargetBoxes, pal.success);
         toggleRow("tracer", "Locked tracer", nullptr, &s.showTracerLines, pal.accent);
         toggleRow("ring", "Show FOV circle", nullptr, &s.showFovRing, pal.success);
-        toggleRow("crosshair", "Crosshair", nullptr, &s.showCrosshair, pal.accent);
         toggleRow("head", "Head marker", nullptr, &s.showHeadDot, pal.accent);
     }
     endCard();
@@ -527,11 +526,362 @@ void drawVisualOverlay(App* app)
             colorSwatch("color_locked", "Locked box", &s.colorLockedBox);
             grid.next();
             colorSwatch("color_tracer", "Locked tracer", &s.colorTracer);
-            colorSwatch("color_cross", "Crosshair", &s.colorCrosshair);
             colorSwatch("color_head", "Head marker", &s.colorHeadDot);
             colorSwatch("color_context", "Context ring", &s.colorContextRing);
         }
         mutedText("Updates live on both overlay windows.");
+    }
+    endCard();
+}
+
+void drawCrosshairPreview(const CrosshairSettings& xh)
+{
+    // Live preview on a three-tone backdrop (dark/mid/light) so visibility
+    // reads instantly. Same shared geometry as the real overlay.
+    const float panelH = 132.0f;
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
+    const ImVec2 end(start.x + w, start.y + panelH);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    dl->AddRectFilled(start, end, IM_COL32(13, 15, 22, 255), 8.0f);
+    const float third = (w - 12.0f) / 3.0f;
+    dl->AddRectFilled(ImVec2(start.x + 6, start.y + 6),
+                      ImVec2(start.x + 6 + third, end.y - 6), IM_COL32(18, 21, 30, 255));
+    dl->AddRectFilled(ImVec2(start.x + 6 + third, start.y + 6),
+                      ImVec2(start.x + 6 + third * 2, end.y - 6), IM_COL32(74, 80, 95, 255));
+    dl->AddRectFilled(ImVec2(start.x + 6 + third * 2, start.y + 6),
+                      ImVec2(end.x - 6, end.y - 6), IM_COL32(198, 202, 212, 255));
+    dl->AddRect(start, end, ImGui::GetColorU32(ImGuiCol_Border), 8.0f);
+
+    const auto withAlpha = [](uint32_t argb, float opacity) {
+        const float a = std::clamp(opacity, 0.0f, 1.0f) *
+                        static_cast<float>((argb >> 24) & 0xFF) / 255.0f;
+        return IM_COL32((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF,
+                        static_cast<int>(std::clamp(a, 0.0f, 1.0f) * 255.0f));
+    };
+    const CrosshairDraw draw = buildCrosshair(xh, start.x + w * 0.5f, start.y + panelH * 0.5f);
+    ImGui::PushClipRect(start, end, true);
+    const auto emit = [&](const CrosshairGeometry& geo) {
+        for (const XHLine& line : geo.lines)
+            dl->AddLine(ImVec2(line.x1, line.y1), ImVec2(line.x2, line.y2),
+                        withAlpha(line.color, line.opacity), std::max(1.0f, line.width));
+        for (const XHRing& ring : geo.rings)
+            dl->AddCircle(ImVec2(ring.cx, ring.cy), std::max(1.0f, ring.radius),
+                          withAlpha(ring.color, ring.opacity), 48, std::max(1.0f, ring.width));
+        for (const XHDot& dot : geo.dots)
+            dl->AddCircleFilled(ImVec2(dot.cx, dot.cy), std::max(1.0f, dot.radius),
+                                withAlpha(dot.color, dot.opacity), 24);
+    };
+    emit(draw.outline);
+    emit(draw.main);
+    ImGui::PopClipRect();
+    ImGui::SetCursorScreenPos(ImVec2(start.x, end.y));
+    ImGui::Dummy(ImVec2(w, panelH));
+}
+
+void drawVisualCrosshair(App* app)
+{
+    Settings& s = app->settings;
+    CrosshairSettings& xh = s.crosshair;
+
+    beginCard("card_xh_master");
+    {
+        cardHeader("xh", icon::Aim, "CROSSHAIR");
+        toggleRow("xh_enabled", "Crosshair", "Custom overlay crosshair, drawn above all visuals",
+                  &xh.enabled, pal.success);
+
+        sectionHeader("xh_profile", "PROFILE");
+        // Items: Default + customs. A " *" suffix marks unsaved edits.
+        const CrosshairSettings* activeSnap = nullptr;
+        static const CrosshairSettings kDefaultSnap = defaultCrosshair();
+        if (s.crosshairProfile == "Default")
+            activeSnap = &kDefaultSnap;
+        else
+        {
+            for (const auto& nc : s.crosshairCustom)
+                if (nc.name == s.crosshairProfile)
+                {
+                    activeSnap = &nc.settings;
+                    break;
+                }
+            if (!activeSnap)
+            {
+                s.crosshairProfile = "Default";
+                activeSnap = &kDefaultSnap;
+            }
+        }
+        const bool dirty = !crosshairLooksSame(xh, *activeSnap);
+        const bool activeIsCustom = s.crosshairProfile != "Default";
+        const char* profileItems[6]{};
+        std::string owned[6];
+        owned[0] = std::string("Default") + (dirty && !activeIsCustom ? " *" : "");
+        profileItems[0] = owned[0].c_str();
+        int profileCount = 1;
+        int activeIndex = 0;
+        for (size_t i = 0; i < s.crosshairCustom.size() && profileCount < 6; ++i)
+        {
+            owned[profileCount] = s.crosshairCustom[i].name +
+                                  (dirty && activeIsCustom &&
+                                           s.crosshairCustom[i].name == s.crosshairProfile
+                                       ? " *"
+                                       : "");
+            profileItems[profileCount] = owned[profileCount].c_str();
+            if (s.crosshairCustom[i].name == s.crosshairProfile)
+                activeIndex = profileCount;
+            ++profileCount;
+        }
+        int sel = activeIndex;
+        if (select("xh_profile", &sel, profileItems, profileCount) && sel != activeIndex)
+        {
+            const bool wasOn = xh.enabled;
+            if (sel == 0)
+            {
+                xh = defaultCrosshair();
+                s.crosshairProfile = "Default";
+            }
+            else
+            {
+                xh = s.crosshairCustom[static_cast<size_t>(sel) - 1].settings;
+                s.crosshairProfile = s.crosshairCustom[static_cast<size_t>(sel) - 1].name;
+            }
+            xh.enabled = wasOn;
+        }
+        if (dirty)
+            mutedText("Modified — Update writes it back to the profile.");
+        gap(2.0f);
+
+        // Save As row (name + button), capped at 5 customs.
+        static char profileName[25]{};
+        const bool full = s.crosshairCustom.size() >= 5;
+        static std::string saveNote;
+        if (full)
+        {
+            ImGui::BeginDisabled();
+            button("xh_saveas", "SAVE AS", ImVec2(-1.0f, Metric::buttonHeight),
+                   ButtonKind::Secondary, icon::Save);
+            ImGui::EndDisabled();
+            mutedText("Maximum of 5 custom crosshairs saved.");
+        }
+        else
+        {
+            const float half = (ImGui::GetContentRegionAvail().x - 7.0f) * 0.5f;
+            ImGui::SetNextItemWidth(half);
+            ImGui::InputTextWithHint("##xh_name", "Name (max 24)", profileName,
+                                     static_cast<int>(sizeof(profileName)));
+            ImGui::SameLine(0.0f, 7.0f);
+            if (button("xh_saveas", "SAVE AS", ImVec2(-1.0f, Metric::buttonHeight),
+                       ButtonKind::Secondary, icon::Save))
+            {
+                std::string name = profileName;
+                const size_t first = name.find_first_not_of(" \t");
+                const size_t last = name.find_last_not_of(" \t");
+                name = first == std::string::npos ? "" : name.substr(first, last - first + 1);
+                if (name.empty())
+                    saveNote = "Enter a name first.";
+                else if (name == "Default" ||
+                         std::any_of(s.crosshairCustom.begin(), s.crosshairCustom.end(),
+                                     [&](const Settings::NamedCrosshair& nc) { return nc.name == name; }))
+                    saveNote = "Name already exists.";
+                else
+                {
+                    Settings::NamedCrosshair nc;
+                    nc.name = name;
+                    nc.settings = xh;
+                    nc.settings.enabled = false; // enabled is global, not per-profile
+                    s.crosshairCustom.push_back(nc);
+                    s.crosshairProfile = name;
+                    profileName[0] = '\0';
+                    saveNote.clear();
+                }
+            }
+            if (!saveNote.empty())
+                mutedText("%s", saveNote.c_str());
+        }
+        if (activeIsCustom)
+        {
+            const float half = (ImGui::GetContentRegionAvail().x - 7.0f) * 0.5f;
+            ImGui::BeginDisabled(!dirty);
+            if (button("xh_update", "UPDATE", ImVec2(half, Metric::buttonHeight),
+                       ButtonKind::Primary, icon::Save))
+            {
+                for (auto& nc : s.crosshairCustom)
+                    if (nc.name == s.crosshairProfile)
+                    {
+                        nc.settings = xh;
+                        nc.settings.enabled = false;
+                        break;
+                    }
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine(0.0f, 7.0f);
+            if (button("xh_delete", "DELETE", ImVec2(-1.0f, Metric::buttonHeight),
+                       ButtonKind::Danger, icon::Exit))
+            {
+                const bool wasOn = xh.enabled;
+                s.crosshairCustom.erase(
+                    std::remove_if(s.crosshairCustom.begin(), s.crosshairCustom.end(),
+                                   [&](const Settings::NamedCrosshair& nc) {
+                                       return nc.name == s.crosshairProfile;
+                                   }),
+                    s.crosshairCustom.end());
+                s.crosshairProfile = "Default";
+                xh = defaultCrosshair();
+                xh.enabled = wasOn;
+            }
+        }
+        gap(4.0f);
+        drawCrosshairPreview(xh);
+        mutedText("Preview uses the same geometry as the overlay and updates live.");
+    }
+    endCard();
+
+    gap();
+
+    const int style = std::clamp(xh.style, 0, static_cast<int>(CrosshairStyle::Tee));
+    const bool isDot = style == static_cast<int>(CrosshairStyle::Dot);
+    const bool isCircle = style == static_cast<int>(CrosshairStyle::Circle) ||
+                          style == static_cast<int>(CrosshairStyle::CircleDot);
+    const bool hasArms = !isDot && !isCircle;
+    const bool dotEffective = styleHasDot(style) || xh.centerDot;
+
+    beginCard("card_xh_shape");
+    {
+        cardHeader("xh_shape", icon::Gear, "SHAPE");
+        static const char* styles[] = {
+            "Cross", "Dot", "Cross + Dot", "Circle", "Circle + Dot", "T-Shape",
+        };
+        int styleSel = style;
+        if (select("xh_style", &styleSel, styles, 6))
+            xh.style = styleSel;
+        gap(2.0f);
+        if (hasArms)
+        {
+            if (xh.independentArms)
+            {
+                sliderInt("xh_top", "Top Length", &xh.topLength, 1, 30,
+                          "Top arm length, in pixels.");
+                sliderInt("xh_bottom", "Bottom Length", &xh.bottomLength, 1, 30,
+                          "Bottom arm length, in pixels.");
+                sliderInt("xh_left", "Left Length", &xh.leftLength, 1, 30,
+                          "Left arm length, in pixels.");
+                sliderInt("xh_right", "Right Length", &xh.rightLength, 1, 30,
+                          "Right arm length, in pixels.");
+            }
+            else
+            {
+                sliderInt("xh_length", "Length", &xh.length, 1, 30,
+                          "How long each crosshair arm is, in pixels.");
+            }
+            sliderInt("xh_gap", "Gap", &xh.gap, 0, 20,
+                      "Distance from the screen center to the start of each arm. Zero meets in the center.");
+            sliderInt("xh_thickness", "Thickness", &xh.thickness, 1, 8,
+                      "Arm width, in pixels.");
+        }
+        else if (isCircle)
+        {
+            sliderInt("xh_circle", "Circle Radius", &xh.circleRadius, 2, 30,
+                      "Circle size, in pixels. Always perfectly centered.");
+            sliderInt("xh_thickness", "Thickness", &xh.thickness, 1, 8,
+                      "Ring width, in pixels.");
+        }
+        else
+        {
+            secondaryText("Dot style draws only the center dot.");
+        }
+    }
+    endCard();
+
+    gap();
+
+    beginCard("card_xh_center");
+    {
+        cardHeader("xh_center", icon::Eye, "CENTER");
+        if (styleHasDot(style))
+        {
+            secondaryText("This style already includes a center dot.");
+        }
+        else
+        {
+            toggleRow("xh_dot", "Center Dot", "Dot in the exact center",
+                      &xh.centerDot, pal.success);
+        }
+        ImGui::BeginDisabled(!dotEffective);
+        sliderInt("xh_dotsize", "Dot Size", &xh.dotSize, 1, 10,
+                  "Center dot radius, in pixels.");
+        ImGui::EndDisabled();
+    }
+    endCard();
+
+    gap();
+
+    beginCard("card_xh_color");
+    {
+        cardHeader("xh_color", icon::Palette, "COLOR");
+        colorSwatch("xh_color", "Crosshair color", &xh.color);
+        int opacityPct = static_cast<int>(std::lround(xh.opacity * 100.0f));
+        if (sliderInt("xh_opacity", "Opacity", &opacityPct, 10, 100,
+                      "Primary crosshair opacity, in percent."))
+            xh.opacity = std::clamp(opacityPct / 100.0f, 0.1f, 1.0f);
+    }
+    endCard();
+
+    gap();
+
+    beginCard("card_xh_outline");
+    {
+        cardHeader("xh_outline", icon::Bolt, "OUTLINE");
+        toggleRow("xh_outline", "Outline", "Border around arms, dot and circle so the crosshair survives bright backgrounds",
+                  &xh.outline, pal.success);
+        ImGui::BeginDisabled(!xh.outline);
+        sliderInt("xh_outline_w", "Outline Thickness", &xh.outlineThickness, 1, 5,
+                  "Added on every side of the primary shape.");
+        colorSwatch("xh_outline_color", "Outline color", &xh.outlineColor);
+        int outlinePct = static_cast<int>(std::lround(xh.outlineOpacity * 100.0f));
+        if (sliderInt("xh_outline_opacity", "Outline Opacity", &outlinePct, 10, 100,
+                      "Outline opacity, in percent."))
+            xh.outlineOpacity = std::clamp(outlinePct / 100.0f, 0.1f, 1.0f);
+        ImGui::EndDisabled();
+    }
+    endCard();
+
+    gap();
+
+    beginCard("card_xh_position");
+    {
+        cardHeader("xh_position", icon::Display, "POSITION");
+        sliderInt("xh_offx", "Horizontal Offset", &xh.offsetX, -100, 100,
+                  "Moves only the crosshair visual, in pixels.");
+        sliderInt("xh_offy", "Vertical Offset", &xh.offsetY, -100, 100,
+                  "Moves only the crosshair visual, in pixels.");
+        mutedText("Visual only. Detection, FOV and lock centers never move.");
+    }
+    endCard();
+
+    gap();
+
+    beginCard("card_xh_advanced");
+    {
+        cardHeader("xh_advanced", icon::Gear, "ADVANCED");
+        toggleRow("xh_arms", "Independent Arm Lengths", "Separate Top / Bottom / Left / Right arm lengths",
+                  &xh.independentArms, pal.success);
+        sliderFloat("xh_rotation", "Rotation", &xh.rotation, 0.0f, 45.0f,
+                    "Rotates the arms around the center. FPS crosshairs normally stay at 0.",
+                    "%.0f");
+        toggleRow("xh_dotcolor", "Separate Dot Color", "Dot uses its own color instead of the main color",
+                  &xh.separateDotColor, pal.success);
+        ImGui::BeginDisabled(!xh.separateDotColor || !dotEffective);
+        colorSwatch("xh_dot_color", "Dot color", &xh.dotColor);
+        ImGui::EndDisabled();
+        gap(4.0f);
+        if (button("xh_reset", "RESET CURRENT TO DEFAULT", ImVec2(-1.0f, Metric::buttonHeight),
+                   ButtonKind::Secondary, icon::Reload))
+        {
+            const bool wasOn = xh.enabled;
+            xh = defaultCrosshair();
+            xh.enabled = wasOn;
+        }
+        mutedText("Resets the working crosshair only. Saved profiles change on Update.");
     }
     endCard();
 }
@@ -606,7 +956,7 @@ void drawVisualPerformance(App* app)
 void drawVisualPage(App* app)
 {
     static int tab = 0;
-    static const char* tabs[] = { "OVERLAY", "DEBUG", "PERFORMANCE" };
+    static const char* tabs[] = { "OVERLAY", "CROSSHAIR", "DEBUG", "PERFORMANCE" };
     constexpr int kCount = static_cast<int>(std::size(tabs));
     tab = std::clamp(tab, 0, kCount - 1);
     pageChrome("VISUAL", "visual_tabs", tabs, kCount, &tab);
@@ -614,7 +964,8 @@ void drawVisualPage(App* app)
     switch (tab)
     {
         case 0: ImGui::PushID("overlay");     drawVisualOverlay(app);     ImGui::PopID(); break;
-        case 1: ImGui::PushID("debug");       drawVisualDebug(app);       ImGui::PopID(); break;
+        case 1: ImGui::PushID("crosshair");   drawVisualCrosshair(app);   ImGui::PopID(); break;
+        case 2: ImGui::PushID("debug");       drawVisualDebug(app);       ImGui::PopID(); break;
         default: ImGui::PushID("performance"); drawVisualPerformance(app); ImGui::PopID(); break;
     }
 }

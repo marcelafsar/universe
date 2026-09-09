@@ -8,6 +8,78 @@
 namespace ua
 {
 
+namespace
+{
+
+nlohmann::json crosshairSettingsJson(const CrosshairSettings& c)
+{
+    return nlohmann::json{
+        {"style", c.style},
+        {"length", c.length},
+        {"gap", c.gap},
+        {"thickness", c.thickness},
+        {"centerDot", c.centerDot},
+        {"dotSize", c.dotSize},
+        {"color", c.color},
+        {"opacity", c.opacity},
+        {"outline", c.outline},
+        {"outlineThickness", c.outlineThickness},
+        {"outlineColor", c.outlineColor},
+        {"outlineOpacity", c.outlineOpacity},
+        {"circleRadius", c.circleRadius},
+        {"rotation", c.rotation},
+        {"offsetX", c.offsetX},
+        {"offsetY", c.offsetY},
+        {"independentArms", c.independentArms},
+        {"topLength", c.topLength},
+        {"bottomLength", c.bottomLength},
+        {"leftLength", c.leftLength},
+        {"rightLength", c.rightLength},
+        {"separateDotColor", c.separateDotColor},
+        {"dotColor", c.dotColor},
+    };
+}
+
+nlohmann::json crosshairCustomJson(const std::vector<Settings::NamedCrosshair>& customs)
+{
+    nlohmann::json arr = nlohmann::json::array();
+    for (size_t i = 0; i < customs.size() && i < 5; ++i)
+        arr.push_back({ {"name", customs[i].name},
+                        {"settings", crosshairSettingsJson(customs[i].settings)} });
+    return arr;
+}
+
+void readCrosshairSettings(const nlohmann::json& x, CrosshairSettings& c)
+{
+    if (x.contains("style")) c.style = x["style"].get<int>();
+    // Numeric fields read as float first: early configs may hold floats.
+    if (x.contains("length")) c.length = static_cast<int>(x["length"].get<float>());
+    if (x.contains("gap")) c.gap = static_cast<int>(x["gap"].get<float>());
+    if (x.contains("thickness")) c.thickness = static_cast<int>(x["thickness"].get<float>());
+    if (x.contains("centerDot")) c.centerDot = x["centerDot"].get<bool>();
+    if (x.contains("dotSize")) c.dotSize = static_cast<int>(x["dotSize"].get<float>());
+    if (x.contains("color")) c.color = x["color"].get<uint32_t>();
+    if (x.contains("opacity")) c.opacity = x["opacity"].get<float>();
+    if (x.contains("outline")) c.outline = x["outline"].get<bool>();
+    if (x.contains("outlineThickness")) c.outlineThickness = static_cast<int>(x["outlineThickness"].get<float>());
+    if (x.contains("outlineColor")) c.outlineColor = x["outlineColor"].get<uint32_t>();
+    if (x.contains("outlineOpacity")) c.outlineOpacity = x["outlineOpacity"].get<float>();
+    if (x.contains("circleRadius")) c.circleRadius = static_cast<int>(x["circleRadius"].get<float>());
+    if (x.contains("rotation")) c.rotation = x["rotation"].get<float>();
+    if (x.contains("offsetX")) c.offsetX = static_cast<int>(x["offsetX"].get<float>());
+    if (x.contains("offsetY")) c.offsetY = static_cast<int>(x["offsetY"].get<float>());
+    if (x.contains("independentArms")) c.independentArms = x["independentArms"].get<bool>();
+    if (x.contains("topLength")) c.topLength = static_cast<int>(x["topLength"].get<float>());
+    if (x.contains("bottomLength")) c.bottomLength = static_cast<int>(x["bottomLength"].get<float>());
+    if (x.contains("leftLength")) c.leftLength = static_cast<int>(x["leftLength"].get<float>());
+    if (x.contains("rightLength")) c.rightLength = static_cast<int>(x["rightLength"].get<float>());
+    if (x.contains("separateDotColor")) c.separateDotColor = x["separateDotColor"].get<bool>();
+    if (x.contains("dotColor")) c.dotColor = x["dotColor"].get<uint32_t>();
+    sanitizeCrosshair(c);
+}
+
+} // namespace
+
 nlohmann::json Settings::toJson() const
 {
     return nlohmann::json{
@@ -54,7 +126,6 @@ nlohmann::json Settings::toJson() const
             {"showTracerLines", showTracerLines},
             {"showTargetBoxes", showTargetBoxes},
             {"showFovRing", showFovRing},
-            {"showCrosshair", showCrosshair},
             {"overlayOpacity", overlayOpacity},
             {"showHeadDot", showHeadDot},
             {"streamProof", streamProof},
@@ -64,9 +135,14 @@ nlohmann::json Settings::toJson() const
             {"colorBoxes", colorBoxes},
             {"colorLockedBox", colorLockedBox},
             {"colorTracer", colorTracer},
-            {"colorCrosshair", colorCrosshair},
             {"colorHeadDot", colorHeadDot},
             {"colorContextRing", colorContextRing},
+        }},
+        {"crosshair", {
+            {"enabled", crosshair.enabled},
+            {"activeProfile", crosshairProfile},
+            {"current", crosshairSettingsJson(crosshair)},
+            {"customProfiles", crosshairCustomJson(crosshairCustom)},
         }},
         {"performance", {
             {"vsync", vsync},
@@ -89,6 +165,10 @@ nlohmann::json Settings::toJson() const
 void Settings::fromJson(const nlohmann::json& j)
 {
     const int version = j.value("version", 1);
+    // Legacy tick-crosshair migration staging (removed system, read once).
+    bool legacyCrosshairOn = false;
+    uint32_t legacyCrosshairColor = 0xFFFFFFFFu;
+    bool hasLegacyCrosshairColor = false;
     if (j.contains("capture"))
     {
         const auto& c = j["capture"];
@@ -142,7 +222,9 @@ void Settings::fromJson(const nlohmann::json& j)
         if (v.contains("showTracerLines")) showTracerLines = v["showTracerLines"].get<bool>();
         if (v.contains("showTargetBoxes")) showTargetBoxes = v["showTargetBoxes"].get<bool>();
         if (v.contains("showFovRing")) showFovRing = v["showFovRing"].get<bool>();
-        if (v.contains("showCrosshair")) showCrosshair = v["showCrosshair"].get<bool>();
+        // Legacy tick crosshair (removed): migrate once into the custom
+        // system when no new-format section exists. Never written back.
+        if (v.contains("showCrosshair")) legacyCrosshairOn = v["showCrosshair"].get<bool>();
         if (v.contains("overlayOpacity")) overlayOpacity = v["overlayOpacity"].get<float>();
         if (v.contains("showHeadDot")) showHeadDot = v["showHeadDot"].get<bool>();
         if (v.contains("streamProof")) streamProof = v["streamProof"].get<bool>();
@@ -152,9 +234,69 @@ void Settings::fromJson(const nlohmann::json& j)
         if (v.contains("colorBoxes")) colorBoxes = v["colorBoxes"].get<uint32_t>();
         if (v.contains("colorLockedBox")) colorLockedBox = v["colorLockedBox"].get<uint32_t>();
         if (v.contains("colorTracer")) colorTracer = v["colorTracer"].get<uint32_t>();
-        if (v.contains("colorCrosshair")) colorCrosshair = v["colorCrosshair"].get<uint32_t>();
+        if (v.contains("colorCrosshair"))
+        {
+            legacyCrosshairColor = v["colorCrosshair"].get<uint32_t>();
+            hasLegacyCrosshairColor = true;
+        }
         if (v.contains("colorHeadDot")) colorHeadDot = v["colorHeadDot"].get<uint32_t>();
         if (v.contains("colorContextRing")) colorContextRing = v["colorContextRing"].get<uint32_t>();
+    }
+    if (j.contains("crosshair"))
+    {
+        const auto& x = j["crosshair"];
+        if (x.contains("enabled")) crosshair.enabled = x["enabled"].get<bool>();
+        if (x.contains("current") || x.contains("customProfiles"))
+        {
+            // Profile format: working set + named snapshots.
+            if (x.contains("activeProfile"))
+                crosshairProfile = x["activeProfile"].get<std::string>();
+            if (x.contains("current"))
+                readCrosshairSettings(x["current"], crosshair);
+            crosshairCustom.clear();
+            if (x.contains("customProfiles") && x["customProfiles"].is_array())
+            {
+                for (const auto& entry : x["customProfiles"])
+                {
+                    if (crosshairCustom.size() >= 5 || !entry.contains("name"))
+                        continue;
+                    NamedCrosshair nc;
+                    nc.name = entry["name"].get<std::string>();
+                    if (nc.name.empty() || nc.name.size() > 24)
+                        continue;
+                    if (entry.contains("settings"))
+                        readCrosshairSettings(entry["settings"], nc.settings);
+                    crosshairCustom.push_back(nc);
+                }
+            }
+            // A profile pointing at a missing snapshot falls back to Default.
+            if (crosshairProfile != "Default")
+            {
+                bool found = false;
+                for (const auto& nc : crosshairCustom)
+                    if (nc.name == crosshairProfile)
+                    {
+                        found = true;
+                        break;
+                    }
+                if (!found)
+                    crosshairProfile = "Default";
+            }
+        }
+        else
+        {
+            // Flat format (previous iteration): the object IS the working set.
+            readCrosshairSettings(x, crosshair);
+            crosshairProfile = "Default";
+        }
+    }
+    else
+    {
+        // Legacy tick-crosshair migration (removed system, read once).
+        if (legacyCrosshairOn)
+            crosshair.enabled = true;
+        if (hasLegacyCrosshairColor)
+            crosshair.color = legacyCrosshairColor;
     }
     if (j.contains("performance"))
     {
@@ -195,6 +337,7 @@ void Settings::fromJson(const nlohmann::json& j)
     triggerDelayMs = std::clamp(triggerDelayMs, 0, 250);
     uiTheme = std::clamp(uiTheme, 0, 4);
     monitorIndex = std::max(0, monitorIndex);
+    sanitizeCrosshair(crosshair);
 
     if (version < 3)
     {
