@@ -258,8 +258,21 @@ endif()
 # Lightweight regression test for semantic aim zones and direct pixel offsets.
 add_executable(aim_controller_smoke
     tests/aim_controller_smoke.cpp
-    src/aim/aim_controller.cpp)
+    src/aim/aim_controller.cpp
+    src/core/logger.cpp)
 target_include_directories(aim_controller_smoke PRIVATE src)
 target_link_libraries(aim_controller_smoke PRIVATE ua_json)
 target_compile_definitions(aim_controller_smoke PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+
+# Regression test for the enhanced low-FOV detection path (context math,
+# lock eligibility, temporal confirmation, hysteresis, settings round-trip).
+add_executable(low_fov_smoke
+    tests/low_fov_smoke.cpp
+    src/aim/aim_controller.cpp
+    src/core/config.cpp
+    src/core/logger.cpp)
+target_include_directories(low_fov_smoke PRIVATE src)
+target_link_libraries(low_fov_smoke PRIVATE ua_json)
+target_compile_definitions(low_fov_smoke PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

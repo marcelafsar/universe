@@ -65,6 +65,12 @@ public:
     bool engineReady() const { return m_engine && m_engine->isLoaded(); }
     std::string engineName() const { return m_engine ? m_engine->name() : "offline"; }
     int detectionCount() const { return m_detectionCount.load(); }
+    // Enhanced low-FOV state for the UI/debug overlay.
+    int lockFovPx() const { return m_lastLockFov.load(); }
+    int contextPx() const { return m_lastContext.load(); }
+    bool enhancedActive() const { return m_enhanced.load(); }
+    int trackCount() const { return m_trackCount.load(); }
+    int confirmedTrackCount() const { return m_confirmedCount.load(); }
     RECT captureRegion() const
     {
         return RECT{ m_regionLeft.load(), m_regionTop.load(),
@@ -103,6 +109,13 @@ private:
     std::atomic<int> m_confidenceThreshold{ 55 };
     std::atomic<bool> m_triggerEnabled{ false };
     std::atomic<int> m_triggerDelayMs{ 20 };
+    // Enhanced low-FOV detection (master toggle + lock size).
+    std::atomic<bool> m_enhanced{ true };
+    std::atomic<int> m_lockFov{ 320 };
+    std::atomic<int> m_lastLockFov{ 0 };
+    std::atomic<int> m_lastContext{ 0 };
+    std::atomic<int> m_trackCount{ 0 };
+    std::atomic<int> m_confirmedCount{ 0 };
     ULONGLONG m_triggerCandidateSince = 0;
     ULONGLONG m_lastTriggerShot = 0;
     std::thread m_captureThread;

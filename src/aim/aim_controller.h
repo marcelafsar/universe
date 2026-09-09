@@ -3,6 +3,7 @@
 #include "core/detection.h"
 #include "core/config.h"
 #include "input/iinput.h"
+#include "vision/low_fov.h"
 
 #include <atomic>
 #include <mutex>
@@ -37,6 +38,18 @@ public:
     int currentTarget() const { return m_lockedIndex.load(); }
     bool activationActive() const;
 
+    // Enhanced-path snapshot for the pipeline/UI (call right after tick,
+    // same thread): per-detection confirmed flags aligned with the input,
+    // plus track counts for the debug readout.
+    struct TrackSummary
+    {
+        int tracks = 0;
+        int confirmed = 0;
+        int lockedTrackId = -1;
+    };
+    std::vector<char> lastConfirmed() const { return m_lastConfirmed; }
+    TrackSummary trackSummary() const { return m_summary; }
+
     float lastDeltaX() const { return m_lastDx; }
     float lastDeltaY() const { return m_lastDy; }
 
@@ -60,10 +73,49 @@ private:
         float maxPixelsPerTick = 120.0f;
         int mouseSensitivityPercent = 100;
         int confidenceThreshold = 55;
+        bool enhancedLowFov = false;
+        int lockFov = 320;
+        bool debugLogging = false;
     };
 
     LiveSettings liveSettings() const;
     bool holdKeyActive(const LiveSettings& settings) const;
+    int tickLegacy(const std::vector<Detection>& detections, int captureW, int captureH,
+                   const LiveSettings& settings, float cx, float cy, float contextFov,
+                   float confThreshold);
+    int tickEnhanced(const std::vector<Detection>& detections, int captureW, int captureH,
+                     const LiveSettings& settings, float cx, float cy, int lockFov,
+                     float confThreshold);
+    void emitMove(float targetX, float targetY, float cx, float cy, float refFov,
+                  const LiveSettings& settings);
+    void resetTracks();
+
+    struct Track
+    {
+        int id = -1;
+        Detection box;
+        float tx = 0.0f, ty = 0.0f; // target point (context-frame coords)
+        float conf = 0.0f;
+        float avgConf = 0.0f;
+        int firstFrame = 0;
+        int lastFrame = 0;
+        int totalHits = 0;
+        int recent = 0;             // 3-bit sliding match window
+        int missed = 0;
+        float stability = 0.0f;
+        unsigned trunc = lowfov::TruncNone;
+        float area = 0.0f;
+    };
+    static int recentHits(int recent)
+    {
+        return (recent & 1) + ((recent >> 1) & 1) + ((recent >> 2) & 1);
+    }
+    static bool trackConfirmed(const Track& t, const lowfov::Params& p)
+    {
+        const bool hard = lowfov::isTruncated(t.trunc) || t.area > p.largeAreaRatio;
+        const int need = hard ? p.strongConfirmHits : p.confirmHits;
+        return recentHits(t.recent) >= need;
+    }
 
     mutable std::mutex m_settingsMutex;
     LiveSettings m_settings;
@@ -86,6 +138,15 @@ private:
     bool m_filterInitialized = false;
     int m_confirmFrames = 0;
     int m_missedFrames = 0;
+    // Enhanced-path state (inference thread only, via tick).
+    std::vector<Track> m_tracks;
+    int m_nextTrackId = 1;
+    int m_frame = 0;
+    int m_currentTrackId = -1;
+    int m_prevMoveSlot = -1;
+    std::vector<char> m_lastConfirmed;
+    TrackSummary m_summary;
+    lowfov::Params m_enhancedParams;
 };
 
 } // namespace ua

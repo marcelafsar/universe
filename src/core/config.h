@@ -48,6 +48,11 @@ struct Settings
     bool triggerEnabled = false;             // click only when a detection covers screen center
     int triggerDelayMs = 20;                 // center confirmation / repeat delay
 
+    // ---- Enhanced low-FOV detection (optional) ----
+    bool enhancedLowFov = true;              // master toggle: fixed 300 context + stability filtering
+    bool showContextWindowFov = false;       // render-only: draw the grey 300 context ring
+    bool debugDetectionLogging = false;      // verbose per-track log (dev only, not in UI)
+
     // ---- Visuals ----
     bool showScreenCapture = false;          // debug preview is opt-in
     bool showDebugOverlay = true;            // what the AI sees (boxes+keypoints)
@@ -67,6 +72,7 @@ struct Settings
     uint32_t colorTracer = 0xFFFFFFFF;       // locked-target tracer line
     uint32_t colorCrosshair = 0xFFFFFFFF;    // crosshair ticks
     uint32_t colorHeadDot = 0xFFFF6F97;      // head marker dot
+    uint32_t colorContextRing = 0xFF8A93A3;  // AI context boundary ring
 
     // ---- Performance ----
     bool vsync = false;

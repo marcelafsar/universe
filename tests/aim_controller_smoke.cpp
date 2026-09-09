@@ -24,6 +24,8 @@ std::pair<int, int> runZone(int zone, int offsetX, int offsetY)
     ua::Settings settings;
     settings.trackingEnabled = true;
     settings.holdToActivate = false;
+    // Legacy-path regression: the enhanced tracker is covered by low_fov_smoke.
+    settings.enhancedLowFov = false;
     settings.trackingSpeed = 300;
     settings.trackingDamp = 0;
     settings.smoothing = 0.0f;
@@ -49,6 +51,7 @@ int runMovingTargetAfterBriefMiss()
     ua::Settings settings;
     settings.trackingEnabled = true;
     settings.holdToActivate = false;
+    settings.enhancedLowFov = false;
     settings.trackingSpeed = 180;
     settings.trackingDamp = 20;
     settings.smoothing = 0.35f;

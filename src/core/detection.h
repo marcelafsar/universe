@@ -23,6 +23,10 @@ struct Detection
     float height = 0.0f;
     float confidence = 0.0f;
     int   classId = 0;
+    // Enhanced low-FOV tracker verdict. True for the legacy path and for
+    // confirmed tracks; false for fresh/unstable detections the enhanced
+    // path does not trust yet. Only affects tinting/selection, never geometry.
+    bool  confirmed = true;
 
     float centerX() const { return x + width * 0.5f; }
     float centerY() const { return y + height * 0.5f; }

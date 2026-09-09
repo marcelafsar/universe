@@ -404,6 +404,23 @@ void drawAimGeneral(App* app)
         }
     }
     endCard();
+
+    gap();
+
+    beginCard("card_lowfov");
+    {
+        cardHeader("lowfov", icon::Eye, "LOW-FOV DETECTION");
+        toggleRow("enhanced_lowfov", "Enhanced Low-FOV Detection", nullptr,
+                  &s.enhancedLowFov, pal.success);
+        statusBadge("RECOMMENDED FOR FPS GAMES", pal.success);
+        gap(4.0f);
+        ImGui::BeginDisabled(!s.enhancedLowFov);
+        toggleRow("show_context", "Show Context Window FOV",
+                  "Draws the grey 300 context ring. Visualization only.",
+                  &s.showContextWindowFov, pal.success);
+        ImGui::EndDisabled();
+    }
+    endCard();
 }
 
 void drawAimTargeting(App* app)
@@ -512,6 +529,7 @@ void drawVisualOverlay(App* app)
             colorSwatch("color_tracer", "Locked tracer", &s.colorTracer);
             colorSwatch("color_cross", "Crosshair", &s.colorCrosshair);
             colorSwatch("color_head", "Head marker", &s.colorHeadDot);
+            colorSwatch("color_context", "Context ring", &s.colorContextRing);
         }
         mutedText("Updates live on both overlay windows.");
     }

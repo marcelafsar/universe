@@ -542,7 +542,13 @@ void App::renderDebugWindow()
         opts.fovColor = settings.colorFovRing;
         opts.crosshairColor = settings.colorCrosshair;
         opts.headDotColor = settings.colorHeadDot;
+        opts.contextColor = settings.colorContextRing;
         opts.fovPixels = std::max(1, std::min(frame.width, frame.height) / 2 - 2);
+        if (settings.enhancedLowFov)
+            opts.lockFovPixels = std::max(1, pipeline->lockFovPx() / 2);
+        else
+            opts.lockFovPixels = 0;
+        opts.showContextRing = settings.enhancedLowFov && settings.showContextWindowFov;
         opts.targetIndex = pipeline->lockedTarget();
         opts.centerX = frame.width * 0.5f;
         opts.centerY = frame.height * 0.5f;
@@ -552,10 +558,17 @@ void App::renderDebugWindow()
         drawOverlay(frame, detections, opts);
     }
 
-    char fpsLabel[96]{};
-    std::snprintf(fpsLabel, sizeof(fpsLabel), "S %.0f | AI %.0f | MAX %.0f",
-                  pipeline->captureFps(), pipeline->inferenceFps(),
-                  pipeline->processingCapacityFps());
+    char fpsLabel[160]{};
+    if (settings.enhancedLowFov)
+        std::snprintf(fpsLabel, sizeof(fpsLabel), "S %.0f | AI %.0f | MAX %.0f | CTX %d LOCK %d TRK %d/%d",
+                      pipeline->captureFps(), pipeline->inferenceFps(),
+                      pipeline->processingCapacityFps(), pipeline->contextPx(),
+                      pipeline->lockFovPx(), pipeline->confirmedTrackCount(),
+                      pipeline->trackCount());
+    else
+        std::snprintf(fpsLabel, sizeof(fpsLabel), "S %.0f | AI %.0f | MAX %.0f",
+                      pipeline->captureFps(), pipeline->inferenceFps(),
+                      pipeline->processingCapacityFps());
     drawFrameLabel(frame, fpsLabel);
 
     resizeDebugWindow(frame.width);
@@ -619,6 +632,7 @@ void App::renderFovOverlay()
         visualKey *= 1099511628211ull;
     };
     mixVisual(settings.showFovRing);
+    mixVisual(settings.enhancedLowFov);
     mixVisual(settings.showCrosshair);
     mixVisual(settings.showTargetBoxes);
     mixVisual(settings.showTracerLines);
@@ -658,12 +672,20 @@ void App::renderFovOverlay()
     uint8_t lockR, lockG, lockB;
     uint8_t traceR, traceG, traceB;
     uint8_t dotR, dotG, dotB;
+    uint8_t ctxR, ctxG, ctxB;
     argbToRgb(settings.colorFovRing, ringR, ringG, ringB);
     argbToRgb(settings.colorCrosshair, crossR, crossG, crossB);
     argbToRgb(settings.colorBoxes, boxR, boxG, boxB);
     argbToRgb(settings.colorLockedBox, lockR, lockG, lockB);
     argbToRgb(settings.colorTracer, traceR, traceG, traceB);
     argbToRgb(settings.colorHeadDot, dotR, dotG, dotB);
+    argbToRgb(settings.colorContextRing, ctxR, ctxG, ctxB);
+
+    const bool enhancedRings = settings.enhancedLowFov && pipeline->enhancedActive();
+    const bool showContext = enhancedRings && settings.showContextWindowFov;
+    const float lockRadius = enhancedRings
+        ? std::max(1.0f, pipeline->lockFovPx() * 0.5f)
+        : std::min(captureW, captureH) * 0.5f - 2.0f;
 
     if (settings.showFovRing)
     {
@@ -685,9 +707,29 @@ void App::renderFovOverlay()
                 }
                 if (edge < 1.65f)
                 {
+                    // Enhanced: the outer boundary is the dim context ring
+                    // (only when its visualization is on); the bright lock
+                    // ring is drawn below at lockRadius.
                     const float whiteCoverage = std::clamp(1.65f - edge, 0.0f, 1.0f);
-                    putLayerPixel(pixels, width, height, x, y, ringR, ringG, ringB,
-                                  static_cast<uint8_t>(alpha * whiteCoverage));
+                    if (enhancedRings)
+                    {
+                        if (showContext)
+                            putLayerPixel(pixels, width, height, x, y, ctxR, ctxG, ctxB,
+                                          static_cast<uint8_t>(alpha * 0.5f * whiteCoverage));
+                    }
+                    else
+                        putLayerPixel(pixels, width, height, x, y, ringR, ringG, ringB,
+                                      static_cast<uint8_t>(alpha * whiteCoverage));
+                }
+                if (enhancedRings)
+                {
+                    const float lockEdge = std::abs(std::sqrt(dx * dx + dy * dy) - lockRadius);
+                    if (lockEdge < 1.65f)
+                    {
+                        const float lockCoverage = std::clamp(1.65f - lockEdge, 0.0f, 1.0f);
+                        putLayerPixel(pixels, width, height, x, y, ringR, ringG, ringB,
+                                      static_cast<uint8_t>(alpha * lockCoverage));
+                    }
                 }
             }
         }
@@ -717,9 +759,11 @@ void App::renderFovOverlay()
         {
             const Detection& d = detections[i];
             const bool target = static_cast<int>(i) == locked;
-            const uint8_t r = target ? lockR : boxR;
-            const uint8_t g = target ? lockG : boxG;
-            const uint8_t b = target ? lockB : boxB;
+            // Unconfirmed detections render gray so unstable boxes are visible
+            // but clearly distrusted.
+            const uint8_t r = target ? lockR : (d.confirmed ? boxR : 90);
+            const uint8_t g = target ? lockG : (d.confirmed ? boxG : 90);
+            const uint8_t b = target ? lockB : (d.confirmed ? boxB : 90);
             drawLayerRect(pixels, width, height,
                           pad + static_cast<int>(d.x), pad + static_cast<int>(d.y),
                           pad + static_cast<int>(d.x + d.width), pad + static_cast<int>(d.y + d.height),

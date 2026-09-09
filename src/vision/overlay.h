@@ -24,6 +24,10 @@ struct OverlayOptions
     uint32_t fovColor = 0xFFFFFFFF;        // FOV ring
     uint32_t crosshairColor = 0xFFFFFFFF;  // crosshair ticks
     uint32_t headDotColor = 0xFFFF6F97;    // head marker dot
+    uint32_t contextColor = 0xFF8A93A3;    // AI context boundary (enhanced path)
+    uint32_t unconfirmedColor = 0xFF5A5A5A; // detections the tracker distrusts
+    int lockFovPixels = 0;                 // >0: draw lock circle at this radius + context ring
+    bool showContextRing = true;           // render-only: grey context boundary on/off
     int fovPixels = 240;
     int targetIndex = -1;                  // index into detections of locked target
     float centerX = 0;                     // crosshair position in frame coords

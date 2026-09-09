@@ -43,6 +43,11 @@ nlohmann::json Settings::toJson() const
             {"triggerEnabled", triggerEnabled},
             {"triggerDelayMs", triggerDelayMs},
         }},
+        {"detection", {
+            {"enhancedLowFov", enhancedLowFov},
+            {"showContextWindowFov", showContextWindowFov},
+            {"debugDetectionLogging", debugDetectionLogging},
+        }},
         {"visuals", {
             {"showScreenCapture", showScreenCapture},
             {"showDebugOverlay", showDebugOverlay},
@@ -61,6 +66,7 @@ nlohmann::json Settings::toJson() const
             {"colorTracer", colorTracer},
             {"colorCrosshair", colorCrosshair},
             {"colorHeadDot", colorHeadDot},
+            {"colorContextRing", colorContextRing},
         }},
         {"performance", {
             {"vsync", vsync},
@@ -119,6 +125,15 @@ void Settings::fromJson(const nlohmann::json& j)
         if (a.contains("triggerEnabled")) triggerEnabled = a["triggerEnabled"].get<bool>();
         if (a.contains("triggerDelayMs")) triggerDelayMs = a["triggerDelayMs"].get<int>();
     }
+    if (j.contains("detection"))
+    {
+        const auto& d = j["detection"];
+        if (d.contains("enhancedLowFov")) enhancedLowFov = d["enhancedLowFov"].get<bool>();
+        // Obsolete multiplier from the first iteration; old files may still
+        // carry it. Ignored on purpose — never read, never written back.
+        if (d.contains("showContextWindowFov")) showContextWindowFov = d["showContextWindowFov"].get<bool>();
+        if (d.contains("debugDetectionLogging")) debugDetectionLogging = d["debugDetectionLogging"].get<bool>();
+    }
     if (j.contains("visuals"))
     {
         const auto& v = j["visuals"];
@@ -139,6 +154,7 @@ void Settings::fromJson(const nlohmann::json& j)
         if (v.contains("colorTracer")) colorTracer = v["colorTracer"].get<uint32_t>();
         if (v.contains("colorCrosshair")) colorCrosshair = v["colorCrosshair"].get<uint32_t>();
         if (v.contains("colorHeadDot")) colorHeadDot = v["colorHeadDot"].get<uint32_t>();
+        if (v.contains("colorContextRing")) colorContextRing = v["colorContextRing"].get<uint32_t>();
     }
     if (j.contains("performance"))
     {

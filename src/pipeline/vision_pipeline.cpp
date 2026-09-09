@@ -7,6 +7,7 @@
 #include "input/input_factory.h"
 #include "vision/postprocess.h"
 #include "vision/preprocess.h"
+#include "vision/low_fov.h"
 
 #include <algorithm>
 #include <chrono>
@@ -30,6 +31,8 @@ void VisionPipeline::syncLiveSettings(const Settings& settings)
     m_triggerEnabled.store(settings.triggerEnabled, std::memory_order_relaxed);
     m_triggerDelayMs.store(std::clamp(settings.triggerDelayMs, 0, 250),
                            std::memory_order_relaxed);
+    m_enhanced.store(settings.enhancedLowFov, std::memory_order_relaxed);
+    m_lockFov.store(std::clamp(settings.fovSize, 10, 600), std::memory_order_relaxed);
     m_aim.updateSettings(settings);
 }
 
@@ -62,6 +65,8 @@ bool VisionPipeline::start()
     }
     m_aim.reset();
     m_detectionCount.store(0);
+    m_trackCount.store(0);
+    m_confirmedCount.store(0);
     m_triggerCandidateSince = 0;
     m_lastTriggerShot = 0;
     m_captureFps.store(0.0);
@@ -121,11 +126,16 @@ void VisionPipeline::captureLoop()
             continue;
         }
 
-        const int requestedSize = std::clamp(m_requestedCaptureSize.load(), 10, 600);
-        if (requestedSize != m_capture->source().width() ||
-            requestedSize != m_capture->source().height())
+        // Lock FOV stays user-sized; the capture is a fixed 300 context only
+        // when the enhanced path is on. ONE crop, ONE inference — never two.
+        const int lockSize = std::clamp(m_requestedCaptureSize.load(), 10, 600);
+        const int contextSize = lowfov::contextSize(lockSize, m_enhanced.load(std::memory_order_relaxed));
+        m_lastLockFov.store(lockSize);
+        m_lastContext.store(contextSize);
+        if (contextSize != m_capture->source().width() ||
+            contextSize != m_capture->source().height())
         {
-            if (m_capture->resizeRegion(requestedSize, requestedSize))
+            if (m_capture->resizeRegion(contextSize, contextSize))
             {
                 const RECT region = m_capture->region();
                 m_regionLeft.store(region.left);
@@ -236,14 +246,39 @@ void VisionPipeline::inferenceLoop()
         m_detectionCount.store(static_cast<int>(detections.size()));
         m_postprocessMs.store(timer.mark());
 
+        // Aim first: the enhanced tracker marks which detections it trusts.
+        const bool enhanced = m_enhanced.load(std::memory_order_relaxed);
+        m_aim.tick(detections, frame.width, frame.height);
+        if (enhanced)
+        {
+            const std::vector<char> flags = m_aim.lastConfirmed();
+            for (size_t i = 0; i < detections.size(); ++i)
+                detections[i].confirmed = i < flags.size() && flags[i] != 0;
+        }
+        const AimController::TrackSummary summary = m_aim.trackSummary();
+        m_trackCount.store(summary.tracks);
+        m_confirmedCount.store(summary.confirmed);
+
         {
             std::lock_guard<std::mutex> lock(m_detMutex);
             m_latestDetections = detections;
             m_detSequence++;
         }
 
-        m_aim.tick(detections, frame.width, frame.height);
-        processTrigger(detections, frame.width, frame.height);
+        if (enhanced)
+        {
+            // The trigger only fires on tracker-confirmed detections.
+            std::vector<Detection> trusted;
+            trusted.reserve(detections.size());
+            for (const Detection& d : detections)
+                if (d.confirmed)
+                    trusted.push_back(d);
+            processTrigger(trusted, frame.width, frame.height);
+        }
+        else
+        {
+            processTrigger(detections, frame.width, frame.height);
+        }
         ++fpsFrames;
         const auto fpsNow = std::chrono::steady_clock::now();
         const double fpsElapsed = std::chrono::duration<double>(fpsNow - fpsWindowStart).count();

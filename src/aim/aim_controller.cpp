@@ -54,7 +54,14 @@ void AimController::updateSettings(const Settings& settings)
     m_settings.maxPixelsPerTick = settings.maxPixelsPerTick;
     m_settings.mouseSensitivityPercent = settings.mouseSensitivityPercent;
     m_settings.confidenceThreshold = settings.confidenceThreshold;
+    const bool enhancedNow = settings.enhancedLowFov;
+    const bool flipped = enhancedNow != m_settings.enhancedLowFov;
+    m_settings.enhancedLowFov = enhancedNow;
+    m_settings.lockFov = settings.fovSize;
+    m_settings.debugLogging = settings.debugDetectionLogging;
     m_hasSettings = true;
+    if (flipped)
+        resetTracks();
 }
 
 AimController::LiveSettings AimController::liveSettings() const
@@ -76,6 +83,17 @@ bool AimController::activationActive() const
     const LiveSettings settings = liveSettings();
     return m_hasSettings && settings.trackingEnabled &&
            m_input && m_input->isReady() && holdKeyActive(settings);
+}
+
+void AimController::resetTracks()
+{
+    m_tracks.clear();
+    m_nextTrackId = 1;
+    m_frame = 0;
+    m_currentTrackId = -1;
+    m_prevMoveSlot = -1;
+    m_lastConfirmed.clear();
+    m_summary = TrackSummary{};
 }
 
 void AimController::reset()
@@ -101,7 +119,6 @@ void AimController::reset()
 int AimController::tick(const std::vector<Detection>& detections, int captureW, int captureH)
 {
     const LiveSettings settings = liveSettings();
-    const int prevLocked = m_lockedSlot;
     m_lockedIndex = -1;
     m_lastDx = 0.0f;
     m_lastDy = 0.0f;
@@ -110,6 +127,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     {
         m_hasLock = false;
         m_lockedSlot = -1;
+        resetTracks();
         m_confirmFrames = 0;
         m_missedFrames = 0;
         m_smoothDx = m_smoothDy = 0.0f;
@@ -121,6 +139,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     {
         m_hasLock = false;
         m_lockedSlot = -1;
+        resetTracks();
         m_confirmFrames = 0;
         m_missedFrames = 0;
         m_fractionalX = m_fractionalY = 0.0f;
@@ -131,6 +150,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     {
         m_hasLock = false;
         m_lockedSlot = -1;
+        resetTracks();
         m_confirmFrames = 0;
         m_missedFrames = 0;
         m_smoothDx = m_smoothDy = 0.0f;
@@ -143,14 +163,32 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     const float cy = crosshairY(captureH);
     // The captured square is the FOV. The valid targeting circle is therefore
     // its inscribed radius, independent of stale persisted capture values.
-    const float fov = std::max(1.0f, std::min(captureW, captureH) * 0.5f);
+    const float contextFov = std::max(1.0f, std::min(captureW, captureH) * 0.5f);
     const float confThreshold = static_cast<float>(settings.confidenceThreshold) / 100.0f;
+
+    if (settings.enhancedLowFov)
+    {
+        // Lock FOV stays user-sized; only the capture (context) grows.
+        const int lock = std::clamp(settings.lockFov, 1, std::max(captureW, captureH));
+        return tickEnhanced(detections, captureW, captureH, settings, cx, cy,
+                            lock, confThreshold);
+    }
+    return tickLegacy(detections, captureW, captureH, settings, cx, cy,
+                      contextFov, confThreshold);
+}
+
+int AimController::tickLegacy(const std::vector<Detection>& detections, int captureW, int captureH,
+                              const LiveSettings& settings, float cx, float cy, float contextFov,
+                              float confThreshold)
+{
+    (void)captureW;
+    (void)captureH;
 
     // Closest-to-crosshair wins, every tick. No sticky continuity gate: the
     // old proximity lock kept pulling toward a stale target when two enemies
     // stood close together, leaving the crosshair stranded between them.
     int best = -1;
-    float bestDist = fov + 1.0f;
+    float bestDist = contextFov + 1.0f;
     float bestConf = 0.0f;
 
     for (size_t i = 0; i < detections.size(); ++i)
@@ -168,7 +206,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
         const float dx = candidateX - cx;
         const float dy = candidateY - cy;
         const float dist = std::sqrt(dx * dx + dy * dy);
-        if (dist > fov)
+        if (dist > contextFov)
             continue;
 
         if (best < 0 || dist < bestDist - 0.01f ||
@@ -215,7 +253,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     const float measuredAimY = aimPoint.y;
     // Same detection slot as last tick keeps the filter warm; anything else
     // snaps to the new target so smoothing never drags between two enemies.
-    const bool sameTarget = (best == prevLocked);
+    const bool sameTarget = (best == m_lockedSlot);
     m_confirmFrames = sameTarget ? (m_confirmFrames + 1) : 1;
     m_lockX = measuredAimX;
     m_lockY = measuredAimY;
@@ -260,8 +298,17 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
         return best;
     }
 
-    float dx = m_filteredAimX - cx;
-    float dy = m_filteredAimY - cy;
+    emitMove(m_filteredAimX, m_filteredAimY, cx, cy, contextFov, settings);
+
+    m_lockedIndex = best;
+    return best;
+}
+
+void AimController::emitMove(float targetX, float targetY, float cx, float cy,
+                             float refFov, const LiveSettings& settings)
+{
+    float dx = targetX - cx;
+    float dy = targetY - cy;
     const float dist = std::sqrt(dx * dx + dy * dy);
 
     // Deadzone: within a few px of the aim point we stop.
@@ -270,8 +317,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
         m_smoothDx = 0.0f;
         m_smoothDy = 0.0f;
         m_fractionalX = m_fractionalY = 0.0f;
-        m_lockedIndex = best;
-        return best;
+        return;
     }
 
     // Normalize direction.
@@ -293,11 +339,9 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     }
 
     // Distance dampening near the target.
-    step *= dampFactor(dist, static_cast<float>(settings.trackingDamp), fov);
+    step *= dampFactor(dist, static_cast<float>(settings.trackingDamp), refFov);
 
-    // A light output filter absorbs single-frame direction changes. Most
-    // jitter is already removed from the measured target point above, so this
-    // stage can stay responsive even with the user's existing settings.
+    // A light output filter absorbs single-frame direction changes.
     const float smooth = std::clamp(settings.smoothing, 0.0f, 0.95f);
     const float speedBoost = std::clamp(settings.trackingSpeed, 1, 300) / 300.0f;
     const float baseOutputAlpha = std::clamp(0.90f - smooth * 0.18f + speedBoost * 0.08f,
@@ -323,9 +367,242 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
 
     if (m_input)
         m_input->moveRelative(outDx, outDy);
+}
 
-    m_lockedIndex = best;
-    return best;
+int AimController::tickEnhanced(const std::vector<Detection>& detections, int captureW, int captureH,
+                                const LiveSettings& settings, float cx, float cy, int lockFov,
+                                float confThreshold)
+{
+    using namespace lowfov;
+    const Params& p = m_enhancedParams;
+    const bool debug = settings.debugLogging;
+    ++m_frame;
+
+    const float margin = edgeMargin(lockFov);
+
+    m_lastConfirmed.assign(detections.size(), 0);
+
+    // ---- Associate detections to tracks ----
+    std::vector<char> matched(detections.size(), 0);
+    for (Track& t : m_tracks)
+    {
+        int bestDet = -1;
+        float bestDist = 0.0f;
+        for (size_t i = 0; i < detections.size(); ++i)
+        {
+            if (matched[i] || detections[i].confidence < confThreshold)
+                continue;
+            if (!sameTrack(t.box, detections[i], p))
+                continue;
+            const float d = centerDistance(t.box, detections[i]);
+            if (bestDet < 0 || d < bestDist)
+            {
+                bestDet = static_cast<int>(i);
+                bestDist = d;
+            }
+        }
+        if (bestDet >= 0)
+        {
+            const Detection& d = detections[static_cast<size_t>(bestDet)];
+            matched[static_cast<size_t>(bestDet)] = 1;
+            const ResolvedAimPoint pt = resolveAimPoint(
+                d, settings.aimZone, settings.aimOffsetX, settings.aimOffsetY);
+
+            // Stability inputs from frame-to-frame deltas.
+            const float jump = std::sqrt((pt.x - t.tx) * (pt.x - t.tx) +
+                                         (pt.y - t.ty) * (pt.y - t.ty));
+            const float oldArea = std::max(1.0f, boxArea(t.box));
+            const float newArea = std::max(1.0f, boxArea(d));
+            const float sizeCh = std::abs(newArea - oldArea) / oldArea;
+            const float gate = std::max(16.0f, 0.4f * std::sqrt(oldArea));
+            const float spatial = std::clamp(1.0f - jump / gate, 0.0f, 1.0f);
+            const float sizeC = std::clamp(1.0f - sizeCh * 1.5f, 0.0f, 1.0f);
+            const float confC = std::clamp(1.0f - std::abs(d.confidence - t.avgConf) * 2.0f,
+                                           0.0f, 1.0f);
+            const float persist = std::clamp(t.totalHits / 3.0f, 0.0f, 1.0f);
+            t.stability = 0.35f * persist + 0.30f * spatial + 0.25f * sizeC + 0.10f * confC;
+
+            t.box = d;
+            t.tx = pt.x;
+            t.ty = pt.y;
+            t.conf = d.confidence;
+            t.avgConf += (d.confidence - t.avgConf) * 0.5f;
+            t.trunc = truncationFlags(d, captureW, captureH, margin);
+            t.area = areaRatio(d, captureW, captureH);
+            t.totalHits++;
+            t.recent = ((t.recent << 1) | 1) & 0x7;
+            t.missed = 0;
+            t.lastFrame = m_frame;
+        }
+        else
+        {
+            t.missed++;
+            t.recent = (t.recent << 1) & 0x7;
+        }
+    }
+
+    // ---- Spawn tracks for unmatched detections ----
+    for (size_t i = 0; i < detections.size(); ++i)
+    {
+        if (matched[i] || detections[i].confidence < confThreshold)
+            continue;
+        const Detection& d = detections[i];
+        const ResolvedAimPoint pt = resolveAimPoint(
+            d, settings.aimZone, settings.aimOffsetX, settings.aimOffsetY);
+        Track t;
+        t.id = m_nextTrackId++;
+        t.box = d;
+        t.tx = pt.x;
+        t.ty = pt.y;
+        t.conf = d.confidence;
+        t.avgConf = d.confidence;
+        t.firstFrame = m_frame;
+        t.lastFrame = m_frame;
+        t.totalHits = 1;
+        t.recent = 0x1;
+        t.trunc = truncationFlags(d, captureW, captureH, margin);
+        t.area = areaRatio(d, captureW, captureH);
+        t.stability = 0.35f; // one sighting: persistence only
+        m_tracks.push_back(t);
+        if (debug)
+            Logger::debug("lowfov: track " + std::to_string(t.id) + " spawned conf=" +
+                          std::to_string(d.confidence));
+    }
+
+    // ---- Drop lost / collapsed tracks ----
+    int confirmedCount = 0;
+    for (auto it = m_tracks.begin(); it != m_tracks.end();)
+    {
+        const bool confirmed = trackConfirmed(*it, p);
+        if (confirmed)
+            confirmedCount++;
+        if (it->missed > p.maxMissed)
+        {
+            if (debug)
+                Logger::debug("lowfov: track " + std::to_string(it->id) + " lost (TRACK_LOST)");
+            if (it->id == m_currentTrackId)
+                m_currentTrackId = -1;
+            it = m_tracks.erase(it);
+        }
+        else if (confirmed && it->totalHits >= 3 && it->stability < p.minStability)
+        {
+            if (debug)
+                Logger::debug("lowfov: track " + std::to_string(it->id) + " dropped (UNSTABLE score=" +
+                              std::to_string(it->stability) + ")");
+            if (it->id == m_currentTrackId)
+                m_currentTrackId = -1;
+            it = m_tracks.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+
+    // ---- Flag confirmed detections for the pipeline/overlay ----
+    for (size_t i = 0; i < detections.size(); ++i)
+    {
+        if (!matched[i])
+            continue;
+        for (const Track& t : m_tracks)
+        {
+            if (t.lastFrame == m_frame && std::abs(t.box.x - detections[i].x) < 0.001f &&
+                std::abs(t.box.y - detections[i].y) < 0.001f && trackConfirmed(t, p))
+            {
+                m_lastConfirmed[i] = 1;
+                break;
+            }
+        }
+    }
+
+    // ---- Select: confirmed + inside lock FOV, hysteresis keeps current ----
+    int bestDet = -1;
+    int bestTrack = -1;
+    float bestScore = 0.0f;
+    for (const Track& t : m_tracks)
+    {
+        if (!trackConfirmed(t, p))
+            continue;
+        if (!pointInLockFov(t.tx, t.ty, lockFov, captureW, captureH))
+            continue; // inside AI context but outside the real lock FOV: never select
+        const float dx = t.tx - cx;
+        const float dy = t.ty - cy;
+        const float dist = std::sqrt(dx * dx + dy * dy);
+        float score = dist - 40.0f * t.conf - 25.0f * t.stability;
+        if (t.id == m_currentTrackId)
+            score -= p.hysteresisPx; // keep the current target unless clearly beaten
+        if (bestTrack < 0 || score < bestScore)
+        {
+            bestScore = score;
+            bestTrack = t.id;
+            bestDet = -1;
+            // Map back to this frame's detection index for the UI highlight.
+            for (size_t i = 0; i < detections.size(); ++i)
+            {
+                if (matched[i] && std::abs(detections[i].x - t.box.x) < 0.001f &&
+                    std::abs(detections[i].y - t.box.y) < 0.001f)
+                {
+                    bestDet = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+    }
+
+    m_summary.tracks = static_cast<int>(m_tracks.size());
+    m_summary.confirmed = confirmedCount;
+
+    if (bestTrack < 0 || bestDet < 0)
+    {
+        // Coast briefly on a live track without sending stale movement,
+        // mirroring the legacy miss behavior.
+        m_smoothDx *= 0.35f;
+        m_smoothDy *= 0.35f;
+        m_fractionalX = m_fractionalY = 0.0f;
+        m_lockedSlot = -1;
+        m_summary.lockedTrackId = -1;
+        return -1;
+    }
+
+    if (bestTrack != m_currentTrackId && debug)
+        Logger::debug("lowfov: select track " + std::to_string(bestTrack) +
+                      (m_currentTrackId >= 0 ? " (switch)" : " (acquire)"));
+    m_currentTrackId = bestTrack;
+    m_summary.lockedTrackId = bestTrack;
+
+    const Track* sel = nullptr;
+    for (const Track& t : m_tracks)
+        if (t.id == bestTrack)
+        {
+            sel = &t;
+            break;
+        }
+    if (!sel)
+        return -1;
+
+    // Snap the position filter on target change; otherwise glide.
+    const bool newTarget = (bestDet != m_prevMoveSlot) || !m_filterInitialized;
+    m_prevMoveSlot = bestDet;
+    if (newTarget)
+    {
+        m_filteredAimX = sel->tx;
+        m_filteredAimY = sel->ty;
+        m_filterInitialized = true;
+    }
+    else
+    {
+        m_filteredAimX += (sel->tx - m_filteredAimX) * 0.85f;
+        m_filteredAimY += (sel->ty - m_filteredAimY) * 0.85f;
+    }
+
+    emitMove(m_filteredAimX, m_filteredAimY, cx, cy, lockFov * 0.5f, settings);
+
+    m_lockX = sel->tx;
+    m_lockY = sel->ty;
+    m_hasLock = true;
+    m_lockedSlot = bestDet;
+    m_lockedIndex = bestDet;
+    return bestDet;
 }
 
 } // namespace ua

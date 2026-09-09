@@ -109,11 +109,30 @@ void drawOverlay(Frame& frame, const std::vector<Detection>& detections, const O
 
     if (opts.showFovRing && opts.fovPixels > 0)
     {
-        drawCircle(frame,
-                   static_cast<int>(opts.centerX),
-                   static_cast<int>(opts.centerY),
-                   opts.fovPixels,
-                   opts.fovColor, opts.opacity * 0.9f);
+        if (opts.lockFovPixels > 0)
+        {
+            // Enhanced path: bright lock circle, plus the dim context
+            // boundary only when the user left the visualization on.
+            drawCircle(frame,
+                       static_cast<int>(opts.centerX),
+                       static_cast<int>(opts.centerY),
+                       opts.lockFovPixels,
+                       opts.fovColor, opts.opacity * 0.95f);
+            if (opts.showContextRing)
+                drawCircle(frame,
+                           static_cast<int>(opts.centerX),
+                           static_cast<int>(opts.centerY),
+                           opts.fovPixels,
+                           opts.contextColor, opts.opacity * 0.45f);
+        }
+        else
+        {
+            drawCircle(frame,
+                       static_cast<int>(opts.centerX),
+                       static_cast<int>(opts.centerY),
+                       opts.fovPixels,
+                       opts.fovColor, opts.opacity * 0.9f);
+        }
     }
 
     if (opts.showCrosshair)
@@ -133,7 +152,8 @@ void drawOverlay(Frame& frame, const std::vector<Detection>& detections, const O
 
         if (opts.showBoxes)
         {
-            const uint32_t color = isTarget ? opts.targetColor : opts.boxColor;
+            const uint32_t color = isTarget ? opts.targetColor :
+                (d.confirmed ? opts.boxColor : opts.unconfirmedColor);
             drawRect(frame,
                      static_cast<int>(d.x), static_cast<int>(d.y),
                      static_cast<int>(d.x + d.width), static_cast<int>(d.y + d.height),
