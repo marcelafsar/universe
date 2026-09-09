@@ -1,7 +1,9 @@
 #include "gui/ui.h"
 
 #include "gui/app.h"
-#include "gui/sound_fx.h"
+#include "gui/ui_theme.h"
+#include "gui/ui_widgets.h"
+#include "gui/ui_icons.h"
 #include "auth/keyauth_client.h"
 #include "capture/game_capture.h"
 
@@ -11,7 +13,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <string>
+#include <vector>
 
 namespace ua
 {
@@ -31,107 +35,86 @@ double nowMs()
 namespace
 {
 
-ImU32 kBg = IM_COL32(238, 243, 251, 255);
-ImU32 kPanel = IM_COL32(255, 255, 255, 255);
-ImU32 kPanelHover = IM_COL32(244, 242, 250, 255);
-ImU32 kBorder = IM_COL32(218, 220, 230, 255);
-ImU32 kText = IM_COL32(30, 33, 44, 255);
-ImU32 kMuted = IM_COL32(108, 115, 134, 255);
-ImU32 kCyan = IM_COL32(120, 91, 173, 255);
-ImU32 kBlue = IM_COL32(75, 126, 188, 255);
-ImU32 kGreen = IM_COL32(41, 151, 124, 255);
-ImU32 kRed = IM_COL32(210, 71, 105, 255);
-ImU32 kAmber = IM_COL32(176, 119, 31, 255);
-ImU32 kButtonBg = IM_COL32(248, 248, 251, 255);
-ImU32 kSelected = IM_COL32(232, 222, 247, 255);
+// ---- window chrome metrics -------------------------------------------------
+constexpr float kTitleBarHeight = 44.0f;
+constexpr float kSidebarWidth   = 78.0f;
+constexpr float kFooterHeight   = 24.0f;
+constexpr float kPagePadding    = 14.0f;
+// Below this content width the two-column blocks fold into one column.
+constexpr float kTwoColumnMin   = 420.0f;
 
-float approach(float current, float target, float speed)
+// Startup stages. Each one asks for its own window footprint so the launcher
+// stays compact and only the control panel is full size.
+enum class Stage
 {
-    const float t = 1.0f - std::exp(-ImGui::GetIO().DeltaTime * speed);
-    return current + (target - current) * t;
+    Loading,
+    Unlock,
+    Main,
+};
+
+Stage stageOf(App* app)
+{
+    // Mirrors the authentication gate exactly; it never drives auth itself.
+    if (app->auth && app->auth->authenticated())
+        return Stage::Main;
+    if (!app->auth || app->auth->state() == KeyAuthClient::State::Starting)
+        return Stage::Loading;
+    return Stage::Unlock;
 }
 
-// 0..1 breathing cycle for live indicators.
-float pulse01(float speed = 3.0f)
+// Places cards side by side while there is room, and stacks them when there
+// is not, so the layout survives a narrower window without horizontal scroll.
+struct Grid
 {
-    return 0.5f + 0.5f * std::sin(static_cast<float>(nowMs()) / 1000.0f * speed);
-}
+    bool table = false;
 
-// Small status dot drawn at the cursor with an optional breathing glow.
-void statusDot(ImU32 color, bool breathing)
-{
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 c = ImGui::GetCursorScreenPos();
-    const ImVec2 center(c.x + 5.0f, c.y + 7.0f);
-    if (breathing)
+    Grid(const char* id, int columns)
     {
-        const float p = pulse01();
-        const ImVec4 base = ImGui::ColorConvertU32ToFloat4(color);
-        dl->AddCircleFilled(center, 5.0f + p * 3.0f,
-                            ImGui::GetColorU32(ImVec4(base.x, base.y, base.z, 0.18f + 0.12f * p)));
-    }
-    dl->AddCircleFilled(center, 5.0f, color);
-    ImGui::Dummy(ImVec2(14.0f, 14.0f));
-}
-
-// Drop-in ImGui::Button with hover tick + click blip (when enabled).
-bool sButton(const char* label, const ImVec2& size, bool sounds)
-{
-    const bool pressed = ImGui::Button(label, size);
-    if (!sounds)
-        return pressed;
-    if (pressed)
-        SoundFX::click();
-    else if (ImGui::IsItemHovered())
-    {
-        static ImGuiID lastHover = 0;
-        const ImGuiID id = ImGui::GetItemID();
-        if (id != lastHover)
+        table = ImGui::GetContentRegionAvail().x >= kTwoColumnMin;
+        if (table)
         {
-            lastHover = id;
-            SoundFX::hover();
+            ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(8, 0));
+            ImGui::BeginTable(id, columns, ImGuiTableFlags_SizingStretchSame);
+            ImGui::TableNextColumn();
         }
     }
-    return pressed;
+    Grid(const Grid&) = delete;
+    Grid& operator=(const Grid&) = delete;
+
+    void next()
+    {
+        if (table)
+            ImGui::TableNextColumn();
+    }
+
+    ~Grid()
+    {
+        if (table)
+        {
+            ImGui::EndTable();
+            ImGui::PopStyleVar();
+        }
+    }
+};
+
+void gap(float height = 8.0f)
+{
+    ImGui::Dummy(ImVec2(0.0f, height));
 }
 
-// Foldable section header: full-width "+/- TITLE" button. Returns open state.
-bool folder(const char* id, bool* open, const char* title, bool sounds)
+// Static label cell, used as the left half of a split control.
+void labelChip(const char* text, float width, float height)
 {
-    ImGui::PushID(id);
-    char label[128]{};
-    std::snprintf(label, sizeof(label), "%s   %s", *open ? "-" : "+", title);
-    if (sButton(label, ImVec2(-1, 26), sounds))
-        *open = !*open;
-    ImGui::PopID();
-    return *open;
-}
-bool colorRow(const char* id, const char* title, uint32_t* argb)
-{
-    float rgb[3] = {
-        static_cast<float>((*argb >> 16) & 0xFF) / 255.0f,
-        static_cast<float>((*argb >> 8) & 0xFF) / 255.0f,
-        static_cast<float>(*argb & 0xFF) / 255.0f,
-    };
     const ImVec2 start = ImGui::GetCursorScreenPos();
-    const float available = ImGui::GetContentRegionAvail().x;
-    ImGui::AlignTextToFramePadding();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kText));
-    ImGui::TextUnformatted(title);
-    ImGui::PopStyleColor();
-    ImGui::SetCursorScreenPos(ImVec2(start.x + available - 170.0f, start.y));
-    ImGui::SetNextItemWidth(170.0f);
-    const bool changed = ImGui::ColorEdit3(id, rgb, ImGuiColorEditFlags_NoInputs);
-    if (changed)
-    {
-        const auto ch = [](float v) {
-            return static_cast<uint32_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f);
-        };
-        *argb = 0xFF000000u | (ch(rgb[0]) << 16) | (ch(rgb[1]) << 8) | ch(rgb[2]);
-    }
-    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + 28.0f));
-    ImGui::Dummy(ImVec2(available, 1.0f));
-    return changed;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(start, ImVec2(start.x + width, start.y + height), pal.cardHi, 8.0f);
+    dl->AddRect(start, ImVec2(start.x + width, start.y + height), pal.border, 8.0f);
+    const ImVec2 size = trackedTextSize(text, FontSize::hint, 1.1f);
+    ImGui::SetCursorScreenPos(ImVec2(start.x + (width - size.x) * 0.5f,
+                                     start.y + (height - size.y) * 0.5f));
+    trackedText(text, FontSize::hint, pal.textMuted, 1.1f);
+    ImGui::SetCursorScreenPos(start);
+    ImGui::Dummy(ImVec2(width, height));
 }
 
 std::string keyName(int vk)
@@ -192,792 +175,775 @@ int pressedBindingKey()
     return 0;
 }
 
-void label(const char* text)
-{
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::TextUnformatted(text);
-    ImGui::PopStyleColor();
-}
+// ---------------------------------------------------------------------------
+// Window chrome
+// ---------------------------------------------------------------------------
 
-void sectionTitle(const char* title, const char* detail = nullptr)
-{
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kText));
-    ImGui::TextUnformatted(title);
-    ImGui::PopStyleColor();
-    if (detail)
-    {
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextWrapped("%s", detail);
-        ImGui::PopTextWrapPos();
-        ImGui::PopStyleColor();
-    }
-}
-
-bool toggle(const char* id, bool* value, ImU32 active = kGreen)
-{
-    const ImVec2 pos = ImGui::GetCursorScreenPos();
-    const ImVec2 size(38.0f, 21.0f);
-    ImGui::InvisibleButton(id, size);
-    const bool clicked = ImGui::IsItemClicked();
-    if (clicked) *value = !*value;
-
-    ImGuiStorage* storage = ImGui::GetStateStorage();
-    const ImGuiID animId = ImGui::GetID((std::string(id) + "##anim").c_str());
-    float t = storage->GetFloat(animId, *value ? 1.0f : 0.0f);
-    t = approach(t, *value ? 1.0f : 0.0f, 18.0f);
-    storage->SetFloat(animId, t);
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImU32 off = ImGui::GetColorU32(ImVec4(0.84f, 0.85f, 0.89f, 1.0f));
-    const ImVec4 off4 = ImGui::ColorConvertU32ToFloat4(off);
-    const ImVec4 on4 = ImGui::ColorConvertU32ToFloat4(active);
-    const ImVec4 mixed(off4.x + (on4.x - off4.x) * t,
-                       off4.y + (on4.y - off4.y) * t,
-                       off4.z + (on4.z - off4.z) * t,
-                       off4.w + (on4.w - off4.w) * t);
-    const ImU32 bg = ImGui::GetColorU32(mixed);
-    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg, size.y * 0.5f);
-    const float knobX = pos.x + 3.0f + t * 17.0f;
-    dl->AddCircleFilled(ImVec2(knobX + 7.5f, pos.y + 10.5f), 7.5f,
-                        IM_COL32(255, 255, 255, 255));
-    return clicked;
-}
-
-bool toggleRow(const char* title, const char* hint, const char* id, bool* value, ImU32 active = kGreen)
-{
-    const ImVec2 start = ImGui::GetCursorScreenPos();
-    const float available = ImGui::GetContentRegionAvail().x;
-    const float textWidth = std::max(80.0f, available - 52.0f);
-    ImGui::BeginGroup();
-    ImGui::PushTextWrapPos(start.x + textWidth);
-    sectionTitle(title);
-    if (hint)
-    {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-        ImGui::TextWrapped("%s", hint);
-        ImGui::PopStyleColor();
-    }
-    ImGui::PopTextWrapPos();
-    ImGui::EndGroup();
-    const float textBottom = ImGui::GetItemRectMax().y;
-    ImGui::SetCursorScreenPos(ImVec2(start.x + available - 38.0f,
-                                     start.y + (hint ? 6.0f : 0.0f)));
-    const bool changed = toggle(id, value, active);
-    const float bottom = std::max(textBottom, start.y + 27.0f);
-    ImGui::SetCursorScreenPos(ImVec2(start.x, bottom));
-    ImGui::Dummy(ImVec2(available, 1.0f));
-    return changed;
-}
-
-void cardBegin(const char* id, float height)
-{
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::ColorConvertU32ToFloat4(kPanel));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(kBorder));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(13, 12));
-    // NoScrollWithMouse forwards wheel input to the parent page. Do not pair
-    // it with NoScrollbar: Dear ImGui explicitly disables forwarding when
-    // both flags are present.
-    ImGui::BeginChild(id, ImVec2(0, height), ImGuiChildFlags_Borders,
-                      ImGuiWindowFlags_NoScrollWithMouse);
-}
-
-void cardEnd()
-{
-    ImGui::EndChild();
-    ImGui::PopStyleVar(3);
-    ImGui::PopStyleColor(2);
-}
-
-void sliderHelp(const char* help)
-{
-    if (!help) return;
-    ImGui::SameLine();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::TextUnformatted("[i]");
-    ImGui::PopStyleColor();
-    if (ImGui::IsItemHovered())
-    {
-        ImGui::SetNextWindowSizeConstraints(ImVec2(220.0f, 0.0f), ImVec2(310.0f, 1000.0f));
-        ImGui::BeginTooltip();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 280.0f);
-        ImGui::TextWrapped("%s", help);
-        ImGui::PopTextWrapPos();
-        ImGui::EndTooltip();
-    }
-}
-
-bool sliderIntRow(const char* title, const char* id, int* value, int low, int high,
-                  const char* format, const char* help)
-{
-    (void)format;
-    const ImVec2 start = ImGui::GetCursorScreenPos();
-    const float available = ImGui::GetContentRegionAvail().x;
-    constexpr float titleWidth = 140.0f;
-    constexpr float numberWidth = 70.0f;
-    sectionTitle(title);
-    sliderHelp(help);
-    ImGui::PushID(id);
-    ImGui::SetCursorScreenPos(ImVec2(start.x + titleWidth, start.y));
-    ImGui::SetNextItemWidth(std::max(45.0f, available - titleWidth - numberWidth - 10.0f));
-    bool changed = ImGui::SliderInt("##slider", value, low, high, "", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SetCursorScreenPos(ImVec2(start.x + available - numberWidth, start.y));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kCyan));
-    ImGui::SetNextItemWidth(numberWidth);
-    const bool typed = ImGui::InputInt("##number", value, 0, 0,
-                                       ImGuiInputTextFlags_CharsDecimal);
-    if (typed)
-        *value = std::clamp(*value, low, high);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Click, Ctrl+A, then type a value (%d to %d)", low, high);
-    ImGui::PopStyleColor();
-    changed |= typed;
-    ImGui::PopID();
-    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + 30.0f));
-    ImGui::Dummy(ImVec2(available, 1.0f));
-    return changed;
-}
-
-bool sliderFloatRow(const char* title, const char* id, float* value, float low, float high,
-                    const char* help)
-{
-    const ImVec2 start = ImGui::GetCursorScreenPos();
-    const float available = ImGui::GetContentRegionAvail().x;
-    constexpr float titleWidth = 140.0f;
-    constexpr float numberWidth = 70.0f;
-    sectionTitle(title);
-    sliderHelp(help);
-    ImGui::PushID(id);
-    ImGui::SetCursorScreenPos(ImVec2(start.x + titleWidth, start.y));
-    ImGui::SetNextItemWidth(std::max(45.0f, available - titleWidth - numberWidth - 10.0f));
-    bool changed = ImGui::SliderFloat("##slider", value, low, high, "", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SetCursorScreenPos(ImVec2(start.x + available - numberWidth, start.y));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kCyan));
-    ImGui::SetNextItemWidth(numberWidth);
-    const bool typed = ImGui::InputFloat("##number", value, 0.0f, 0.0f, "%.2f",
-                                         ImGuiInputTextFlags_CharsDecimal |
-                                         ImGuiInputTextFlags_CharsScientific);
-    if (typed)
-        *value = std::clamp(*value, low, high);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Click, Ctrl+A, then type a value (%.2f to %.2f)", low, high);
-    ImGui::PopStyleColor();
-    changed |= typed;
-    ImGui::PopID();
-    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + 30.0f));
-    ImGui::Dummy(ImVec2(available, 1.0f));
-    return changed;
-}
-
-void drawHeader(App* app)
+// Control panel backdrop: flat, with one almost-invisible orbital watermark.
+// The animated space scene belongs to the startup screens only.
+void drawMainBackdrop()
 {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 wp = ImGui::GetWindowPos();
-    dl->AddRectFilled(wp, ImVec2(wp.x + ImGui::GetWindowWidth(), wp.y + 56.0f),
-                      kPanel);
-    dl->AddLine(ImVec2(wp.x, wp.y + 56.0f),
-                ImVec2(wp.x + ImGui::GetWindowWidth(), wp.y + 56.0f), kBorder);
+    const ImVec2 min = ImGui::GetWindowPos();
+    const ImVec2 max(min.x + ImGui::GetWindowWidth(), min.y + ImGui::GetWindowHeight());
 
-    ImGui::SetCursorPos(ImVec2(14, 13));
-    const ImVec2 logo = ImGui::GetCursorScreenPos();
-    dl->AddCircleFilled(ImVec2(logo.x + 15, logo.y + 15), 15, kCyan);
-    dl->AddCircleFilled(ImVec2(logo.x + 15, logo.y + 15), 7, kPanel);
-    ImGui::Dummy(ImVec2(36, 30));
-    ImGui::SameLine();
-    ImGui::SetCursorPosY(11);
-    ImGui::BeginGroup();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kText));
-    ImGui::TextUnformatted("UNIVERSE");
-    ImGui::PopStyleColor();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::TextUnformatted("VISION ASSIST");
-    ImGui::PopStyleColor();
-    ImGui::EndGroup();
+    dl->AddRectFilled(min, max, pal.bg);
+    dl->AddRectFilledMultiColor(min, ImVec2(max.x, min.y + 220.0f),
+                                pal.bgAlt, pal.bgAlt, pal.bg, pal.bg);
+    icon::drawLogo(dl, ImVec2(max.x - 52.0f, min.y + kTitleBarHeight + 62.0f), 76.0f,
+                   pal.accent, pal.accentBright, 0.045f, false);
+}
 
-    ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - 102.0f, 14.0f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(kPanelHover));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4(kBorder));
-    if (ImGui::Button("_", ImVec2(38, 28)))
+// Startup backdrop: drifting starfield plus a slowly turning black hole,
+// anchored off the lower-right corner so it is partly outside the window.
+void drawSpaceBackdrop()
+{
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 min = ImGui::GetWindowPos();
+    const ImVec2 max(min.x + ImGui::GetWindowWidth(), min.y + ImGui::GetWindowHeight());
+    const float width = max.x - min.x;
+    const float height = max.y - min.y;
+
+    dl->AddRectFilled(min, max, pal.bg);
+    icon::drawStarfield(dl, min, max, ImGui::GetIO().DeltaTime);
+    // Anchored low-right so the horizon is only partly inside the window.
+    icon::drawBlackHole(dl, ImVec2(min.x + width * 0.84f, min.y + height * 0.90f),
+                        width * 0.46f, static_cast<float>(ImGui::GetTime()),
+                        pal.accent, pal.accentBright, 0.70f);
+    // Vignette towards the top so the centred content keeps its contrast.
+    dl->AddRectFilledMultiColor(min, ImVec2(max.x, min.y + height * 0.55f),
+                                IM_COL32(8, 10, 18, 190), IM_COL32(8, 10, 18, 190),
+                                IM_COL32(8, 10, 18, 0), IM_COL32(8, 10, 18, 0));
+}
+
+// Window controls. Kept clear of the drag region handled in app.cpp.
+void drawWindowControls(App* app)
+{
+    const float width = ImGui::GetWindowWidth();
+    ImGui::SetCursorPos(ImVec2(width - 70.0f, 10.0f));
+    if (button("minimize", "", ImVec2(28.0f, 24.0f), ButtonKind::Ghost, icon::Minimize))
         app->setPanelVisible(false);
-    ImGui::SameLine(0, 4);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(kRed));
-    if (ImGui::Button("X", ImVec2(38, 28)))
+    ImGui::SetCursorPos(ImVec2(width - 38.0f, 10.0f));
+    if (button("close", "", ImVec2(28.0f, 24.0f), ButtonKind::Danger, icon::Close))
         app->wantExit = true;
-    ImGui::PopStyleColor(4);
 }
 
-int drawNavigation(int page, bool sounds)
+void drawTitleBar(App* app)
 {
-    static const char* names[] = { "AIM", "VISUAL", "SETUP" };
-    ImGui::SetCursorPos(ImVec2(12, 66));
-    const float width = (ImGui::GetWindowWidth() - 24.0f - 8.0f) / 3.0f;
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 origin = ImGui::GetWindowPos();
+    const float width = ImGui::GetWindowWidth();
+
+    dl->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + kTitleBarHeight),
+                      IM_COL32(11, 14, 24, 235));
+    dl->AddLine(ImVec2(origin.x, origin.y + kTitleBarHeight),
+                ImVec2(origin.x + width, origin.y + kTitleBarHeight), pal.border);
+
+    const float centerY = kTitleBarHeight * 0.5f;
+    icon::drawLogo(dl, ImVec2(origin.x + 28.0f, origin.y + centerY), 14.0f,
+                   pal.accent, pal.accentBright, 1.0f, true);
+
+    // Single line, vertically centred against the mark.
+    const ImVec2 wordmark = trackedTextSize("UNIVERSE", 13.5f, 2.2f);
+    ImGui::SetCursorPos(ImVec2(48.0f, centerY - wordmark.y * 0.5f));
+    trackedText("UNIVERSE", 13.5f, pal.text, 2.2f);
+
+    drawWindowControls(app);
+}
+
+int drawSidebar(int page)
+{
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 origin = ImGui::GetWindowPos();
+    const float height = ImGui::GetWindowHeight();
+
+    dl->AddRectFilled(ImVec2(origin.x, origin.y + kTitleBarHeight),
+                      ImVec2(origin.x + kSidebarWidth, origin.y + height),
+                      IM_COL32(11, 14, 24, 200));
+    dl->AddLine(ImVec2(origin.x + kSidebarWidth, origin.y + kTitleBarHeight),
+                ImVec2(origin.x + kSidebarWidth, origin.y + height), pal.border);
+
+    struct Entry { const char* id; const char* label; icon::Id glyph; };
+    static const Entry entries[] = {
+        { "nav_aim",    "AIM",    icon::Aim },
+        { "nav_visual", "VISUAL", icon::Eye },
+        { "nav_setup",  "SETUP",  icon::Gear },
+    };
+
+    float y = kTitleBarHeight + 12.0f;
     for (int i = 0; i < 3; ++i)
     {
-        if (i) ImGui::SameLine(0, 4);
-        ImGui::PushStyleColor(ImGuiCol_Button, i == page
-            ? ImGui::ColorConvertU32ToFloat4(kSelected)
-            : ImGui::ColorConvertU32ToFloat4(kButtonBg));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(kPanelHover));
-        ImGui::PushStyleColor(ImGuiCol_Text, i == page
-            ? ImGui::ColorConvertU32ToFloat4(kCyan)
-            : ImGui::ColorConvertU32ToFloat4(kMuted));
-        if (sButton(names[i], ImVec2(width, 34), sounds)) page = i;
-        ImGui::PopStyleColor(3);
+        ImGui::SetCursorPos(ImVec2(0.0f, y));
+        if (navItem(entries[i].id, entries[i].label, entries[i].glyph, i == page,
+                    kSidebarWidth, 60.0f))
+            page = i;
+        y += 64.0f;
     }
-    ImGui::PopStyleVar();
+
+    ImGui::SetCursorPos(ImVec2(23.0f, height - 36.0f));
+    trackedText("v1.0", FontSize::micro, pal.textMuted, 1.0f);
     return page;
 }
 
-void drawAuthGate(App* app)
+void drawFooter()
 {
-    drawHeader(app);
-
-    ImGui::SetCursorPos(ImVec2(12.0f, 78.0f));
-    cardBegin("##license_gate", 312.0f);
-    ImGui::Dummy(ImVec2(0.0f, 8.0f));
-
-    const float centerX = ImGui::GetWindowWidth() * 0.5f;
-    const ImVec2 badge = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddCircleFilled(
-        ImVec2(badge.x + centerX - 13.0f, badge.y + 19.0f), 19.0f,
-        kSelected);
-    ImGui::GetWindowDrawList()->AddCircleFilled(
-        ImVec2(badge.x + centerX - 13.0f, badge.y + 19.0f), 8.0f, kCyan);
-    ImGui::Dummy(ImVec2(0.0f, 47.0f));
-
-    const char* title = "LICENSE ACCESS";
-    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::CalcTextSize(title).x) * 0.5f);
-    sectionTitle(title);
-    ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::TextWrapped("Enter your UniverseAi license. Verification runs securely without blocking the interface.");
-    ImGui::PopStyleColor();
-    ImGui::Dummy(ImVec2(0.0f, 8.0f));
-
-    static char license[192]{};
-    ImGui::SetNextItemWidth(-1.0f);
-    const bool enterPressed = ImGui::InputTextWithHint(
-        "##license", "License key", license, sizeof(license),
-        ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
-
-    const KeyAuthClient::State state = app->auth
-        ? app->auth->state() : KeyAuthClient::State::Error;
-    const bool canSubmit = state == KeyAuthClient::State::Ready && license[0] != '\0';
-    ImGui::BeginDisabled(!canSubmit);
-    if ((sButton(state == KeyAuthClient::State::Authenticating
-                     ? "CHECKING..." : "UNLOCK UNIVERSEAI",
-                 ImVec2(-1.0f, 34.0f), app->settings.uiSounds) || enterPressed) && canSubmit)
-    {
-        if (app->auth->submitLicense(license))
-            std::memset(license, 0, sizeof(license));
-    }
-    ImGui::EndDisabled();
-
-    ImGui::Dummy(ImVec2(0.0f, 4.0f));
-    const bool error = state == KeyAuthClient::State::Error;
-    ImGui::PushStyleColor(ImGuiCol_Text,
-        ImGui::ColorConvertU32ToFloat4(error ? kRed :
-            (state == KeyAuthClient::State::Authenticated ? kGreen : kMuted)));
-    const std::string status = app->auth ? app->auth->message() : "Authentication is unavailable.";
-    ImGui::TextWrapped("%s", status.c_str());
-    ImGui::PopStyleColor();
-
-    if (error)
-    {
-        if (sButton("RETRY CONNECTION", ImVec2(-1.0f, 30.0f), app->settings.uiSounds))
-            app->auth->start();
-    }
-    cardEnd();
-
-    ImGui::SetCursorPos(ImVec2(14.0f, ImGui::GetWindowHeight() - 21.0f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::TextUnformatted("KEYAUTH  SECURE LICENSE");
-    ImGui::SameLine(ImGui::GetWindowWidth() - 100.0f);
-    ImGui::TextUnformatted("v1.0");
-    ImGui::PopStyleColor();
+    ImGui::SetCursorPos(ImVec2(kSidebarWidth + kPagePadding,
+                               ImGui::GetWindowHeight() - kFooterHeight + 5.0f));
+    trackedText("INSERT  SHOW / HIDE", FontSize::micro, pal.textMuted, 1.1f);
 }
 
-void drawTrackingPage(App* app)
+// Page title plus its compact secondary navigation.
+void pageChrome(const char* title, const char* id, const char* const* tabs, int count, int* tab)
+{
+    trackedText(title, FontSize::pageTitle, pal.text, 2.2f);
+    gap(5.0f);
+    subTabs(id, tabs, count, tab);
+    gap(3.0f);
+}
+
+// ---------------------------------------------------------------------------
+// AIM
+// ---------------------------------------------------------------------------
+void drawAimGeneral(App* app)
 {
     Settings& s = app->settings;
     const bool running = app->pipeline && app->pipeline->running();
     const int locked = app->pipeline ? app->pipeline->lockedTarget() : -1;
-    const bool ready = running && s.trackingEnabled && app->input && app->input->isReady();
+    const bool inputReady = app->input && app->input->isReady();
+    const bool ready = running && s.trackingEnabled && inputReady;
     const bool live = ready && app->pipeline->aim().activationActive();
     const bool armed = ready && s.holdToActivate && !live;
 
-    ImGui::BeginTable("##aim_columns", 2, ImGuiTableFlags_SizingStretchSame);
-    ImGui::TableNextColumn();
-
-    cardBegin("##tracking_master", 116);
-    statusDot(live ? kGreen : (armed ? kAmber : kMuted), live);
-    ImGui::SameLine();
-    sectionTitle(live ? "AIM ASSIST ACTIVE" : (armed ? "AIM ASSIST READY" : "AIM ASSIST OFF"));
-    ImGui::SameLine(ImGui::GetWindowWidth() - 58.0f);
-    toggle("##tracking", &s.trackingEnabled);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::TextUnformatted("F2 toggles aim assist globally");
-    ImGui::Text("TARGET %s   |   INPUT %s", locked >= 0 ? "LOCKED" : "NONE",
-                app->input && app->input->isReady() ? "READY" : "OFFLINE");
-    ImGui::Text("MODEL %s   |   %d PX FOV",
-                app->pipeline->engineReady() ? "LOADED" : "ERROR", s.fovSize);
-    ImGui::PopStyleColor();
-    cardEnd();
-
-    ImGui::Spacing();
-    cardBegin("##tracking_activation", 196);
-    sectionTitle("AIM ASSIST MODE", "continuous or hold activation");
-    const float modeWidth = (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f;
-    ImGui::PushStyleColor(ImGuiCol_Button, !s.holdToActivate
-        ? ImGui::ColorConvertU32ToFloat4(kSelected)
-        : ImGui::ColorConvertU32ToFloat4(kButtonBg));
-    if (sButton("AUTO", ImVec2(modeWidth, 30), app->settings.uiSounds)) s.holdToActivate = false;
-    ImGui::PopStyleColor();
-    ImGui::SameLine(0, 6);
-    ImGui::PushStyleColor(ImGuiCol_Button, s.holdToActivate
-        ? ImGui::ColorConvertU32ToFloat4(kSelected)
-        : ImGui::ColorConvertU32ToFloat4(kButtonBg));
-    if (sButton("HOLD", ImVec2(-1, 30), app->settings.uiSounds)) s.holdToActivate = true;
-    ImGui::PopStyleColor();
-
-    static bool waitingForKey = false;
-    static bool waitingForRelease = false;
-    if (s.holdToActivate)
+    beginCard("card_master");
     {
-        const std::string bindLabel = waitingForKey ? "PRESS A KEY OR MOUSE BUTTON..." : ("BIND  " + keyName(s.holdVirtualKey));
-        if (sButton(bindLabel.c_str(), ImVec2(-1, 30), app->settings.uiSounds))
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        const float available = ImGui::GetContentRegionAvail().x;
+
+        statusDot(live ? pal.success : (armed ? pal.warning : pal.textMuted), live);
+        ImGui::SameLine(0.0f, 7.0f);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+        trackedText("AIM ASSIST", FontSize::cardTitle, pal.text, 1.25f);
+
+        ImGui::SetCursorScreenPos(ImVec2(start.x + available - Metric::toggleWidth, start.y));
+        toggle("master", &s.trackingEnabled, pal.success);
+
+        const char* state = live ? "ACTIVE" : (armed ? "READY" : (s.trackingEnabled ? "IDLE" : "OFF"));
+        const ImU32 stateColor = live ? pal.success : (armed ? pal.warning : pal.textMuted);
+        const ImVec2 badgeSize = trackedTextSize(state, FontSize::micro, 0.9f);
+        ImGui::SetCursorScreenPos(ImVec2(start.x + available - Metric::toggleWidth - 12.0f -
+                                             badgeSize.x - 27.0f,
+                                         start.y + 1.0f));
+        statusBadge(state, stateColor, live);
+
+        ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + 24.0f));
+        mutedText("F2 toggles aim assist globally");
+        gap(4.0f);
+
+        char fov[24]{};
+        std::snprintf(fov, sizeof(fov), "%d PX", s.fovSize);
+        const char* labels[] = { "TARGET", "INPUT", "MODEL", "FOV" };
+        const char* values[] = {
+            locked >= 0 ? "LOCKED" : "NONE",
+            inputReady ? "READY" : "OFFLINE",
+            (app->pipeline && app->pipeline->engineReady()) ? "LOADED" : "ERROR",
+            fov,
+        };
+        telemetryStrip(labels, values, 4);
+    }
+    endCard();
+
+    gap();
+
+    beginCard("card_mode");
+    {
+        cardHeader("mode_help", icon::Aim, "AIM ASSIST MODE", nullptr,
+                   "Auto keeps assisting whenever a target is confirmed. Hold only assists while the bound key is held down.");
+
+        static const char* modes[] = { "AUTO", "HOLD" };
+        int mode = s.holdToActivate ? 1 : 0;
+        if (segmented("mode", modes, 2, &mode))
+            s.holdToActivate = mode == 1;
+
+        gap(6.0f);
+
+        static bool waitingForKey = false;
+        static bool waitingForRelease = false;
+        if (s.holdToActivate)
         {
-            waitingForKey = true;
-            waitingForRelease = true;
+            const float available = ImGui::GetContentRegionAvail().x;
+            const float half = (available - 7.0f) * 0.5f;
+            labelChip("BIND TO KEY", half, Metric::buttonHeight);
+            ImGui::SameLine(0.0f, 7.0f);
+
+            const std::string bindLabel = waitingForKey ? "PRESS ANY KEY" : keyName(s.holdVirtualKey);
+            if (button("bind", bindLabel.c_str(), ImVec2(-1.0f, Metric::buttonHeight),
+                       ButtonKind::Secondary))
+            {
+                waitingForKey = true;
+                waitingForRelease = true;
+            }
+            if (waitingForKey)
+            {
+                if (waitingForRelease)
+                {
+                    if (!anyKeyDown()) waitingForRelease = false;
+                }
+                else if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0)
+                    waitingForKey = false;
+                else if (const int vk = pressedBindingKey(); vk != 0)
+                {
+                    s.holdVirtualKey = vk;
+                    waitingForKey = false;
+                }
+            }
         }
-        if (waitingForKey)
+        else
         {
-            if (waitingForRelease)
-            {
-                if (!anyKeyDown()) waitingForRelease = false;
-            }
-            else if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0)
-                waitingForKey = false;
-            else if (const int vk = pressedBindingKey(); vk != 0)
-            {
-                s.holdVirtualKey = vk;
-                waitingForKey = false;
-            }
+            waitingForKey = false;
+            secondaryText("Auto confirms a target across 2 fresh frames.");
         }
     }
-    else
-    {
-        waitingForKey = false;
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-        ImGui::TextWrapped("Auto confirms a target across 2 fresh frames.");
-        ImGui::PopStyleColor();
-    }
-    cardEnd();
+    endCard();
+}
 
-    ImGui::Spacing();
-    static bool triggerOpen = true;
-    cardBegin("##trigger", triggerOpen ? 166.0f : 54.0f);
-    folder("##trigger_fold", &triggerOpen, "TRIGGER", s.uiSounds);
-    if (triggerOpen)
-    {
-    toggleRow("TRIGGER", "Shoots when a detection covers the crosshair", "##trigger_enabled",
-              &s.triggerEnabled, kRed);
-    sliderIntRow("Shot delay", "##trigger_delay", &s.triggerDelayMs, 0, 250, "%d ms",
-                 "Delay before and between shots. Move left for faster firing; move right for a more deliberate response.");
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::TextWrapped("Off by default. Clicking is blocked while this menu is focused.");
-    ImGui::PopStyleColor();
-    }
-    cardEnd();
+void drawAimTargeting(App* app)
+{
+    Settings& s = app->settings;
 
-    ImGui::TableNextColumn();
-    cardBegin("##tracking_tune", 384);
-    if (sliderIntRow("FOV capture", "##fov", &s.fovSize, 10, 600, "%d px",
-                     "Drag right for a larger capture/search area. Drag left for a smaller area with less preprocessing work."))
-        app->updateFovSize(s.fovSize);
-    ImGui::Spacing();
-    sliderIntRow("Response speed", "##speed", &s.trackingSpeed, 1, 300, "%d%%",
-                 "Drag right for a faster response and larger movement per frame. Drag left for slower, more controlled movement. The extended range reaches 300%. ");
-    ImGui::Spacing();
-    sliderIntRow("Target damp", "##damp", &s.trackingDamp, 0, 200, "%d%%",
-                 "Drag right for stronger braking near the target and less overshoot. Drag left for less braking and a more immediate response.");
-    ImGui::Spacing();
-    sliderIntRow("AI confidence", "##confidence", &s.confidenceThreshold, 10, 99, "%d%%",
-                 "Drag right: stricter, fewer false targets. Drag left: more sensitive, but may accept noise.");
-    ImGui::Spacing();
-    sectionTitle("Aim zone");
-    sliderHelp("Choose the base location inside the detected box: Head is highest, Chest is upper-middle, and Body is near the center.");
-    ImGui::Spacing();
-    static const char* zones[] = { "HEAD", "CHEST", "BODY" };
-    const float zoneWidth = (ImGui::GetContentRegionAvail().x - 12.0f) / 3.0f;
-    for (int zone = 0; zone < 3; ++zone)
+    beginCard("card_targeting");
     {
-        if (zone) ImGui::SameLine(0, 6);
-        ImGui::PushStyleColor(ImGuiCol_Button, s.aimZone == zone
-            ? ImGui::ColorConvertU32ToFloat4(kSelected)
-            : ImGui::ColorConvertU32ToFloat4(kButtonBg));
-        if (sButton(zones[zone], ImVec2(zoneWidth, 28), s.uiSounds)) s.aimZone = zone;
-        ImGui::PopStyleColor();
+        cardHeader("targeting", icon::Gear, "TARGETING");
+        if (sliderInt("fov_capture", "FOV capture", &s.fovSize, 10, 600,
+                      "Drag right for a larger capture/search area. Drag left for a smaller area with less preprocessing work."))
+            app->updateFovSize(s.fovSize);
+        sliderInt("response_speed", "Response speed", &s.trackingSpeed, 1, 300,
+                  "Drag right for a faster response and larger movement per frame. Drag left for slower, more controlled movement. The extended range reaches 300%.");
+        sliderInt("target_damp", "Target damp", &s.trackingDamp, 0, 200,
+                  "Drag right for stronger braking near the target and less overshoot. Drag left for less braking and a more immediate response.");
+        sliderInt("ai_confidence", "AI confidence", &s.confidenceThreshold, 10, 99,
+                  "Drag right: stricter, fewer false targets. Drag left: more sensitive, but may accept noise.");
+
+        gap(2.0f);
+        divider();
+
+        sectionHeader("aim_zone_help", "AIM ZONE",
+                      "Choose the base location inside the detected box: Head is highest, Chest is upper-middle, and Body is near the center.");
+
+        static const char* zones[] = { "HEAD", "CHEST", "BODY" };
+        int zone = std::clamp(s.aimZone, 0, 2);
+        if (segmented("aim_zone", zones, 3, &zone, 30.0f))
+            s.aimZone = zone;
+
+        gap(7.0f);
+        sliderInt("vertical_offset", "Vertical offset", &s.aimOffsetY, -150, 150,
+                  "Drag right to move the actual aim point down. Drag left to move it up. This is a direct pixel offset.");
     }
-    ImGui::Spacing();
-    sliderIntRow("Vertical offset", "##aim_offset_y", &s.aimOffsetY, -150, 150, "%+d px",
-                 "Drag right to move the actual aim point down. Drag left to move it up. This is a direct pixel offset.");
-    cardEnd();
-    ImGui::EndTable();
+    endCard();
+}
+
+void drawAimTrigger(App* app)
+{
+    Settings& s = app->settings;
+
+    beginCard("card_trigger");
+    {
+        cardHeader("trigger", icon::Trigger, "TRIGGER");
+        toggleRow("trigger_enabled", "Trigger", "Shoots when a detection covers the crosshair",
+                  &s.triggerEnabled, pal.danger);
+        sliderInt("shot_delay", "Shot delay", &s.triggerDelayMs, 0, 250,
+                  "Delay before and between shots. Move left for faster firing; move right for a more deliberate response.");
+        mutedText("Off by default. Clicking is blocked while this menu is focused.");
+    }
+    endCard();
+}
+
+void drawAimPage(App* app)
+{
+    // Per-page tab state. Each page owns its own variable, so switching pages
+    // can never make one page read another page's index.
+    static int tab = 0;
+    static const char* tabs[] = { "GENERAL", "TARGETING", "TRIGGER" };
+    constexpr int kCount = static_cast<int>(std::size(tabs));
+    tab = std::clamp(tab, 0, kCount - 1);
+    pageChrome("AIM", "aim_tabs", tabs, kCount, &tab);
+
+    // Each subsection gets its own ID scope, so repeated labels across tabs can
+    // never collide even when two tabs are built from the same components.
+    switch (tab)
+    {
+        case 0: ImGui::PushID("general");   drawAimGeneral(app);   ImGui::PopID(); break;
+        case 1: ImGui::PushID("targeting"); drawAimTargeting(app); ImGui::PopID(); break;
+        default: ImGui::PushID("trigger");  drawAimTrigger(app);   ImGui::PopID(); break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// VISUAL
+// ---------------------------------------------------------------------------
+void drawVisualOverlay(App* app)
+{
+    Settings& s = app->settings;
+
+    beginCard("card_elements");
+    {
+        cardHeader("elements", icon::Eye, "ON-SCREEN VISUALS");
+        toggleRow("boxes", "Target boxes", nullptr, &s.showTargetBoxes, pal.success);
+        toggleRow("tracer", "Locked tracer", nullptr, &s.showTracerLines, pal.accent);
+        toggleRow("ring", "Show FOV circle", nullptr, &s.showFovRing, pal.success);
+        toggleRow("crosshair", "Crosshair", nullptr, &s.showCrosshair, pal.accent);
+        toggleRow("head", "Head marker", nullptr, &s.showHeadDot, pal.accent);
+    }
+    endCard();
+
+    gap();
+
+    beginCard("card_paint");
+    {
+        cardHeader("paint", icon::Palette, "OVERLAY PAINT");
+        sliderFloat("opacity", "Opacity", &s.overlayOpacity, 0.10f, 1.0f,
+                    "Drag right: make FOV and target visuals more opaque. Drag left: make them more transparent.");
+        gap(3.0f);
+        {
+            Grid grid("colors", 2);
+            colorSwatch("color_fov", "FOV circle", &s.colorFovRing);
+            colorSwatch("color_boxes", "Target boxes", &s.colorBoxes);
+            colorSwatch("color_locked", "Locked box", &s.colorLockedBox);
+            grid.next();
+            colorSwatch("color_tracer", "Locked tracer", &s.colorTracer);
+            colorSwatch("color_cross", "Crosshair", &s.colorCrosshair);
+            colorSwatch("color_head", "Head marker", &s.colorHeadDot);
+        }
+        mutedText("Updates live on both overlay windows.");
+    }
+    endCard();
+}
+
+void drawVisualDebug(App* app)
+{
+    Settings& s = app->settings;
+
+    beginCard("card_debug");
+    {
+        cardHeader("debug", icon::Window, "FOV DEBUG WINDOW");
+        bool debugVisible = s.showScreenCapture;
+        if (toggleRow("debug_window", "FOV debug window", "Opens a separate square capture preview",
+                      &debugVisible, pal.accent))
+            app->setDebugVisible(debugVisible);
+        toggleRow("debug_overlay", "Debug annotations", "Draw boxes and markers inside the preview",
+                  &s.showDebugOverlay, pal.accent);
+
+        char size[32]{};
+        std::snprintf(size, sizeof(size), "%d x %d PX", s.fovSize, s.fovSize);
+        const char* labels[] = { "PREVIEW", "ANNOTATIONS" };
+        const char* values[] = { size, s.showDebugOverlay ? "ON" : "OFF" };
+        telemetryStrip(labels, values, 2);
+        mutedText("The preview window is disabled on first launch.");
+    }
+    endCard();
+}
+
+void drawVisualPerformance(App* app)
+{
+    Settings& s = app->settings;
+
+    beginCard("card_performance");
+    {
+        cardHeader("performance", icon::Bolt, "PERFORMANCE");
+        toggleRow("vsync", "VSync", "Sync menu/debug presentation to the monitor refresh",
+                  &s.vsync, pal.accent);
+        bool streamProof = s.streamProof;
+        if (toggleRow("stream_proof", "Stream proof",
+                      "Hide UI, debug preview and FOV visuals from screen capture",
+                      &streamProof, pal.accent))
+            app->setStreamProof(streamProof);
+        toggleRow("max_fps_toggle", "Fresh-frame limit",
+                  "Software cap for captured frames; VSync is separate",
+                  &s.maxFpsEnabled, pal.accent);
+        toggleRow("fast_resize", "Fast AI resize",
+                  "Maximum throughput; turn off for smoother bilinear model input",
+                  &s.fastPreprocess, pal.success);
+
+        if (s.maxFpsEnabled)
+        {
+            sliderInt("max_ai_fps", "Max AI FPS", &s.fpsCap, 30, 1000,
+                      "Drag right: allow more frames per second and more CPU/GPU use. Drag left: reduce load and power use.");
+        }
+        else
+        {
+            warningText("No software cap - the display or game source can still be the limit.");
+            gap(3.0f);
+        }
+
+        char screen[24]{}, ai[24]{}, capacity[24]{};
+        std::snprintf(screen, sizeof(screen), "%.0f", app->pipeline->captureFps());
+        std::snprintf(ai, sizeof(ai), "%.0f", app->pipeline->inferenceFps());
+        std::snprintf(capacity, sizeof(capacity), "%.0f", app->pipeline->processingCapacityFps());
+        const char* labels[] = { "SCREEN", "AI", "CAPACITY" };
+        const char* values[] = { screen, ai, capacity };
+        telemetryStrip(labels, values, 3);
+    }
+    endCard();
 }
 
 void drawVisualPage(App* app)
 {
-    Settings& s = app->settings;
-    ImGui::BeginTable("##visual_columns", 2, ImGuiTableFlags_SizingStretchSame);
-    ImGui::TableNextColumn();
+    static int tab = 0;
+    static const char* tabs[] = { "OVERLAY", "DEBUG", "PERFORMANCE" };
+    constexpr int kCount = static_cast<int>(std::size(tabs));
+    tab = std::clamp(tab, 0, kCount - 1);
+    pageChrome("VISUAL", "visual_tabs", tabs, kCount, &tab);
 
-    cardBegin("##debug_capture", 140);
-    bool debugVisible = s.showScreenCapture;
-    if (toggleRow("FOV debug window", "Opens a separate square capture preview", "##debug_window", &debugVisible, kCyan))
-        app->setDebugVisible(debugVisible);
-    toggleRow("Debug annotations", "Draw boxes and markers inside the preview", "##debug_overlay", &s.showDebugOverlay, kCyan);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::Text("Preview size: %d x %d px  |  disabled on first launch", s.fovSize, s.fovSize);
-    ImGui::PopStyleColor();
-    cardEnd();
-
-    ImGui::Spacing();
-    cardBegin("##visual_style", 112);
-    sliderFloatRow("Overlay opacity", "##opacity", &s.overlayOpacity, 0.10f, 1.0f,
-                   "Drag right: make FOV and target visuals more opaque. Drag left: make them more transparent.");
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::TextWrapped("Visual opacity updates live on both overlay windows.");
-    ImGui::PopStyleColor();
-    cardEnd();
-
-    ImGui::Spacing();
-    static bool colorsOpen = true;
-    cardBegin("##overlay_colors", colorsOpen ? 248.0f : 54.0f);
-    folder("##colors_fold", &colorsOpen, "OVERLAY COLORS", s.uiSounds);
-    if (colorsOpen)
+    switch (tab)
     {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::TextWrapped("Live on both overlay windows.");
-    ImGui::PopStyleColor();
-    ImGui::Spacing();
-    colorRow("##color_fov", "FOV circle", &s.colorFovRing);
-    colorRow("##color_boxes", "Target boxes", &s.colorBoxes);
-    colorRow("##color_locked", "Locked box", &s.colorLockedBox);
-    colorRow("##color_tracer", "Locked tracer", &s.colorTracer);
-    colorRow("##color_cross", "Crosshair", &s.colorCrosshair);
-    colorRow("##color_head", "Head marker", &s.colorHeadDot);
+        case 0: ImGui::PushID("overlay");     drawVisualOverlay(app);     ImGui::PopID(); break;
+        case 1: ImGui::PushID("debug");       drawVisualDebug(app);       ImGui::PopID(); break;
+        default: ImGui::PushID("performance"); drawVisualPerformance(app); ImGui::PopID(); break;
     }
-    cardEnd();
-
-    ImGui::TableNextColumn();
-    cardBegin("##overlay_options", 218);
-    sectionTitle("ON-SCREEN VISUALS", "click-through game overlay");
-    ImGui::Spacing();
-    toggleRow("Target boxes", nullptr, "##boxes", &s.showTargetBoxes, kBlue);
-    toggleRow("Locked tracer", nullptr, "##tracer", &s.showTracerLines, kAmber);
-    toggleRow("Show FOV circle", nullptr, "##ring", &s.showFovRing, kCyan);
-    toggleRow("Crosshair", nullptr, "##crosshair", &s.showCrosshair, kCyan);
-    toggleRow("Head marker", nullptr, "##head", &s.showHeadDot, kRed);
-    cardEnd();
-
-    ImGui::Spacing();
-    static bool perfOpen = true;
-    cardBegin("##performance_setup", perfOpen ? 304.0f : 54.0f);
-    folder("##perf_fold", &perfOpen, "PERFORMANCE", s.uiSounds);
-    if (perfOpen)
-    {
-    ImGui::Spacing();
-    toggleRow("VSync", "Sync menu/debug presentation to the monitor refresh", "##vsync", &s.vsync, kBlue);
-    bool streamProof = s.streamProof;
-    if (toggleRow("Stream proof", "Hide UI, debug preview and FOV visuals from screen capture", "##stream_proof", &streamProof, kCyan))
-        app->setStreamProof(streamProof);
-    toggleRow("Fresh-frame limit", "Software cap for captured frames; VSync is separate", "##max_fps_toggle", &s.maxFpsEnabled, kCyan);
-    toggleRow("Fast AI resize", "Maximum throughput; turn off for smoother bilinear model input", "##fast_resize", &s.fastPreprocess, kGreen);
-    if (s.maxFpsEnabled)
-    {
-        sliderIntRow("Max AI FPS", "##max_ai_fps", &s.fpsCap, 30, 1000, "%d",
-                     "Drag right: allow more frames per second and more CPU/GPU use. Drag left: reduce load and power use.");
-    }
-    else
-    {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kAmber));
-        ImGui::TextUnformatted("NO SOFTWARE CAP - display/game source can still be the limit");
-        ImGui::PopStyleColor();
-    }
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::Text("SCREEN %.0f   |   AI %.0f   |   CAPACITY %.0f FPS",
-                app->pipeline->captureFps(), app->pipeline->inferenceFps(),
-                app->pipeline->processingCapacityFps());
-    ImGui::PopStyleColor();
-    }
-    cardEnd();
-    ImGui::EndTable();
 }
 
-void drawSetupPage(App* app)
+// ---------------------------------------------------------------------------
+// SETUP
+// ---------------------------------------------------------------------------
+void drawSetupEngine(App* app)
 {
     Settings& s = app->settings;
-    ImGui::BeginTable("##setup_columns", 2, ImGuiTableFlags_SizingStretchSame);
-    ImGui::TableNextColumn();
 
-    cardBegin("##engine_setup", 174);
-    sectionTitle("CAPTURE & ENGINE");
-    ImGui::Spacing();
-    static const char* captureMethods[] = { "DXGI desktop", "OBS-compatible" };
-    int capture = s.captureMethod == "obs" ? 1 : 0;
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo("##capture_method", &capture, captureMethods, 2))
+    beginCard("card_engine");
     {
-        s.captureMethod = capture == 1 ? "obs" : "dxgi";
-        app->requestPipelineRestart();
-    }
-    static const char* engines[] = { "ONNX Runtime", "TensorRT" };
-    int engine = s.backend == "tensorrt" ? 1 : 0;
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo("##engine", &engine, engines, 2))
-    {
-        s.backend = engine == 1 ? "tensorrt" : "onnx";
-        app->requestPipelineRestart();
-    }
-    toggleRow("Latency readout", nullptr, "##latency", &s.showLatency, kBlue);
-    if (s.showLatency && app->pipeline)
-    {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-        ImGui::Text("CAP %.1f  PRE %.1f  AI %.1f  POST %.1f ms",
-                    app->pipeline->captureMs(), app->pipeline->preprocessMs(),
-                    app->pipeline->inferMs(), app->pipeline->postprocessMs());
-        ImGui::PopStyleColor();
-    }
-    cardEnd();
+        cardHeader("engine", icon::Capture, "CAPTURE & ENGINE");
 
-    ImGui::Spacing();
-    cardBegin("##model_setup", 158);
-    sectionTitle("ACTIVE MODEL", "ONNX imports restart only the AI pipeline");
-    ImGui::Spacing();
-    const std::filesystem::path activeModel(s.modelPath);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kCyan));
-    ImGui::TextWrapped("%s", activeModel.filename().string().c_str());
-    ImGui::PopStyleColor();
-    const float modelButtonWidth = (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f;
-    if (sButton("USE DEFAULT", ImVec2(modelButtonWidth, 31), s.uiSounds))
-        app->useDefaultModel();
-    ImGui::SameLine(0, 6);
-    if (sButton("IMPORT ONNX", ImVec2(-1, 31), s.uiSounds))
-        app->chooseModelFile();
-    cardEnd();
-
-    ImGui::Spacing();
-    cardBegin("##monitor_setup", 150);
-    sectionTitle("DISPLAY", "which monitor the AI watches");
-    ImGui::Spacing();
-    {
-        static std::vector<MonitorInfo> monitors;
-        static double lastScan = -1e9;
-        if (monitors.empty() || nowMs() - lastScan > 1000.0)
+        static const char* captureMethods[] = { "DXGI desktop", "OBS-compatible" };
+        int capture = s.captureMethod == "obs" ? 1 : 0;
+        if (select("capture_method", &capture, captureMethods, 2))
         {
-            monitors = listMonitors();
-            lastScan = nowMs();
+            s.captureMethod = capture == 1 ? "obs" : "dxgi";
+            app->requestPipelineRestart();
         }
-        s.monitorIndex = std::clamp(s.monitorIndex, 0,
-                                    static_cast<int>(monitors.size()) - 1);
-        const MonitorInfo& current = monitors[static_cast<size_t>(s.monitorIndex)];
-        char preview[160]{};
-        std::snprintf(preview, sizeof(preview), "%d: %s",
-                      s.monitorIndex + 1, current.label.c_str());
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##monitor", preview))
+        gap(5.0f);
+
+        static const char* engines[] = { "ONNX Runtime", "TensorRT" };
+        int engine = s.backend == "tensorrt" ? 1 : 0;
+        if (select("engine", &engine, engines, 2))
         {
-            for (size_t i = 0; i < monitors.size(); ++i)
-            {
-                char item[160]{};
-                std::snprintf(item, sizeof(item), "%d: %s",
-                              static_cast<int>(i) + 1, monitors[i].label.c_str());
-                const bool selected = static_cast<int>(i) == s.monitorIndex;
-                if (ImGui::Selectable(item, selected))
-                {
-                    s.monitorIndex = static_cast<int>(i);
-                    app->requestPipelineRestart();
-                }
-                if (selected)
-                    ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
+            s.backend = engine == 1 ? "tensorrt" : "onnx";
+            app->requestPipelineRestart();
+        }
+        gap(5.0f);
+
+        toggleRow("latency", "Latency readout", nullptr, &s.showLatency, pal.accent);
+        if (s.showLatency && app->pipeline)
+        {
+            char cap[16]{}, pre[16]{}, ai[16]{}, post[16]{};
+            std::snprintf(cap, sizeof(cap), "%.1f", app->pipeline->captureMs());
+            std::snprintf(pre, sizeof(pre), "%.1f", app->pipeline->preprocessMs());
+            std::snprintf(ai, sizeof(ai), "%.1f", app->pipeline->inferMs());
+            std::snprintf(post, sizeof(post), "%.1f", app->pipeline->postprocessMs());
+            const char* labels[] = { "CAP", "PRE", "AI", "POST" };
+            const char* values[] = { cap, pre, ai, post };
+            telemetryStrip(labels, values, 4);
+            mutedText("Milliseconds per stage, latest frame.");
         }
     }
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::TextWrapped("Capture centers on this display. Switching restarts the pipeline.");
-    ImGui::PopStyleColor();
-    cardEnd();
+    endCard();
+}
 
-    ImGui::TableNextColumn();
-    cardBegin("##interception_setup", 232);
-    statusDot(app->interceptionReady() ? kGreen : kAmber, !app->interceptionReady());
-    ImGui::SameLine();
-    sectionTitle("MOUSE DRIVER", "Interception kernel driver");
-    ImGui::Spacing();
+void drawSetupModel(App* app)
+{
+    Settings& s = app->settings;
+
+    beginCard("card_model");
+    {
+        cardHeader("model", icon::Model, "ACTIVE MODEL");
+        const std::filesystem::path activeModel(s.modelPath);
+        colorText(pal.accentBright, "%s", activeModel.filename().string().c_str());
+        secondaryText("ONNX imports restart only the AI pipeline.");
+        gap(5.0f);
+        const float half = (ImGui::GetContentRegionAvail().x - 7.0f) * 0.5f;
+        if (button("use_default", "USE DEFAULT", ImVec2(half, Metric::buttonHeight)))
+            app->useDefaultModel();
+        ImGui::SameLine(0.0f, 7.0f);
+        if (button("import_onnx", "IMPORT ONNX", ImVec2(-1.0f, Metric::buttonHeight)))
+            app->chooseModelFile();
+    }
+    endCard();
+}
+
+void drawSetupInput(App* app)
+{
+    Settings& s = app->settings;
+
+    beginCard("card_driver");
     {
         const bool ready = app->interceptionReady();
-        const std::string status = app->interceptionStatus();
-        ImGui::PushStyleColor(ImGuiCol_Text,
-            ImGui::ColorConvertU32ToFloat4(ready ? kGreen : kAmber));
-        ImGui::TextWrapped("%s", status.c_str());
-        ImGui::PopStyleColor();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-        ImGui::Text("INPUT %s",
-                    app->input && app->input->isReady() ? "READY" : "OFFLINE");
-        ImGui::PopStyleColor();
-        ImGui::Spacing();
-        const float halfWidth = (ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f;
-        if (sButton("CHECK / REPAIR", ImVec2(halfWidth, 30), s.uiSounds))
+
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        statusDot(ready ? pal.success : pal.danger, !ready);
+        ImGui::SameLine(0.0f, 7.0f);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+        trackedText("MOUSE DRIVER", FontSize::cardTitle, pal.text, 1.25f);
+        ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + 22.0f));
+
+        colorText(ready ? pal.success : pal.danger, "%s", app->interceptionStatus().c_str());
+        mutedText("Interception kernel driver  |  INPUT %s",
+                  app->input && app->input->isReady() ? "READY" : "OFFLINE");
+        gap(5.0f);
+
+        const float half = (ImGui::GetContentRegionAvail().x - 7.0f) * 0.5f;
+        if (button("driver_repair", "CHECK / REPAIR", ImVec2(half, 30.0f)))
             app->refreshInterceptionDriver(true); // explicit click: may show one UAC prompt
-        ImGui::SameLine(0, 6);
+        ImGui::SameLine(0.0f, 7.0f);
         static std::string testDetail;
-        if (sButton("TEST +50PX MOVE", ImVec2(-1, 30), s.uiSounds))
+        if (button("driver_test", "TEST +50PX", ImVec2(-1.0f, 30.0f)))
         {
             std::string detail;
             app->testInterceptionMove(detail);
             testDetail = detail;
         }
-        if (!testDetail.empty())
+        gap(2.0f);
+        mutedText("%s", testDetail.empty() ? "Sends +50px on X through the driver."
+                                           : testDetail.c_str());
+    }
+    endCard();
+
+    gap();
+
+    beginCard("card_display");
+    {
+        cardHeader("display", icon::Display, "DISPLAY");
+
+        static std::vector<MonitorInfo> monitors;
+        static double lastScan = -1e9;
+        // Rescan on a timer only. The old code also rescanned whenever the list
+        // was empty, which meant enumerating displays every single frame.
+        if (nowMs() - lastScan > 1000.0)
         {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-            ImGui::TextWrapped("%s", testDetail.c_str());
-            ImGui::PopStyleColor();
+            monitors = listMonitors();
+            lastScan = nowMs();
+        }
+
+        const int monitorCount = static_cast<int>(monitors.size());
+        if (monitorCount == 0)
+        {
+            // Nothing enumerated: never index the vector, just show the state.
+            ImGui::BeginDisabled();
+            int none = 0;
+            static const char* noneItems[] = { "No displays detected" };
+            select("monitor_none", &none, noneItems, 1);
+            ImGui::EndDisabled();
+            gap(4.0f);
+            warningText("No displays detected. Capture cannot start until a monitor is available.");
         }
         else
         {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-            ImGui::TextWrapped("Sends +50px on X through the driver.");
-            ImGui::PopStyleColor();
+            // A display can disappear between refreshes, so the stored index is
+            // re-validated every frame before it is used to index the vector.
+            if (s.monitorIndex < 0 || s.monitorIndex >= monitorCount)
+                s.monitorIndex = 0;
+
+            const MonitorInfo& current = monitors[static_cast<size_t>(s.monitorIndex)];
+            char preview[160]{};
+            std::snprintf(preview, sizeof(preview), "%d: %s",
+                          s.monitorIndex + 1, current.label.c_str());
+            if (beginSelect("monitor", preview))
+            {
+                for (int i = 0; i < monitorCount; ++i)
+                {
+                    char item[160]{};
+                    std::snprintf(item, sizeof(item), "%d: %s",
+                                  i + 1, monitors[static_cast<size_t>(i)].label.c_str());
+                    const bool selected = i == s.monitorIndex;
+                    ImGui::PushID(i);
+                    if (ImGui::Selectable(item, selected))
+                    {
+                        s.monitorIndex = i;
+                        app->requestPipelineRestart();
+                    }
+                    if (selected)
+                        ImGui::SetItemDefaultFocus();
+                    ImGui::PopID();
+                }
+                endSelect();
+            }
+            gap(4.0f);
+            mutedText("Capture centers on this display. Switching restarts the pipeline.");
         }
     }
-    cardEnd();
+    endCard();
+}
 
-    ImGui::Spacing();
-    cardBegin("##appearance_setup", 152);
-    sectionTitle("APPEARANCE", "switches instantly");
-    ImGui::Spacing();
-    static const char* themes[] = { "Arctic White", "Void Purple", "Crimson", "Abyss" };
-    int theme = std::clamp(s.uiTheme, 0, 3);
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::Combo("##theme", &theme, themes, 4))
-    {
-        s.uiTheme = theme;
-        applyStyle(theme);
-    }
-    toggleRow("Interface sounds", "Hover tick and click blip on buttons", "##ui_sounds", &s.uiSounds, kCyan);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-    ImGui::TextWrapped("Theme is saved with the rest of your configuration.");
-    ImGui::PopStyleColor();
-    cardEnd();
+void drawSetupApp(App* app)
+{
+    Settings& s = app->settings;
 
-    ImGui::Spacing();
-    cardBegin("##config_actions", 88);
-    const float actionWidth = (ImGui::GetContentRegionAvail().x - 12.0f) / 3.0f;
-    if (sButton("SAVE", ImVec2(actionWidth, 32), s.uiSounds)) s.save(app->configPath);
-    ImGui::SameLine(0, 6);
-    if (sButton("RELOAD", ImVec2(actionWidth, 32), s.uiSounds))
+    beginCard("card_appearance");
     {
-        s.load(app->configPath);
-        applyStyle(s.uiTheme);
-        app->requestPipelineRestart();
-        app->setDebugVisible(s.showScreenCapture);
+        cardHeader("appearance", icon::Palette, "APPEARANCE");
+
+        static const char* themes[kThemeCount] = {};
+        for (int i = 0; i < kThemeCount; ++i)
+            themes[i] = themeName(i);
+        int theme = std::clamp(s.uiTheme, 0, kThemeCount - 1);
+        if (select("theme", &theme, themes, kThemeCount))
+        {
+            s.uiTheme = theme;
+            applyStyle(theme);
+        }
+        gap(5.0f);
+        toggleRow("ui_sounds", "Interface sounds", "Hover tick and click blip on buttons",
+                  &s.uiSounds, pal.accent);
+        mutedText("Theme is saved with the rest of your configuration.");
     }
-    ImGui::SameLine(0, 6);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(kRed));
-    if (sButton("EXIT", ImVec2(-1, 30), s.uiSounds)) app->wantExit = true;
-    ImGui::PopStyleColor();
-    cardEnd();
-    ImGui::EndTable();
+    endCard();
+
+    gap();
+
+    beginCard("card_actions");
+    {
+        cardHeader("config", icon::Save, "CONFIGURATION");
+        const float third = (ImGui::GetContentRegionAvail().x - 14.0f) / 3.0f;
+        if (button("save", "SAVE", ImVec2(third, 34.0f), ButtonKind::Primary, icon::Save))
+            s.save(app->configPath);
+        ImGui::SameLine(0.0f, 7.0f);
+        if (button("reload", "RELOAD", ImVec2(third, 34.0f), ButtonKind::Secondary, icon::Reload))
+        {
+            s.load(app->configPath);
+            applyStyle(std::clamp(s.uiTheme, 0, kThemeCount - 1));
+            app->requestPipelineRestart();
+            app->setDebugVisible(s.showScreenCapture);
+        }
+        ImGui::SameLine(0.0f, 7.0f);
+        if (button("exit", "EXIT", ImVec2(-1.0f, 34.0f), ButtonKind::Danger, icon::Exit))
+            app->wantExit = true;
+        gap(2.0f);
+        mutedText("Save writes config.json next to the executable.");
+    }
+    endCard();
+}
+
+void drawSetupPage(App* app)
+{
+    static int tab = 0;
+    static const char* tabs[] = { "ENGINE", "MODEL", "INPUT", "APP" };
+    constexpr int kCount = static_cast<int>(std::size(tabs));
+    tab = std::clamp(tab, 0, kCount - 1);
+    pageChrome("SETUP", "setup_tabs", tabs, kCount, &tab);
+
+    switch (tab)
+    {
+        case 0: ImGui::PushID("engine"); drawSetupEngine(app); ImGui::PopID(); break;
+        case 1: ImGui::PushID("model");  drawSetupModel(app);  ImGui::PopID(); break;
+        case 2: ImGui::PushID("input");  drawSetupInput(app);  ImGui::PopID(); break;
+        default: ImGui::PushID("app");   drawSetupApp(app);    ImGui::PopID(); break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Startup screens
+// ---------------------------------------------------------------------------
+
+// Logo + wordmark block shared by the loader and the unlock screen.
+void drawBrandBlock(float centerX, float top, float logoRadius, float wordmarkSize)
+{
+    icon::drawLogo(ImGui::GetWindowDrawList(),
+                   ImVec2(ImGui::GetWindowPos().x + centerX, ImGui::GetWindowPos().y + top + logoRadius),
+                   logoRadius, pal.accent, pal.accentBright, 1.0f, true);
+    const ImVec2 wordmark = trackedTextSize("UNIVERSE", wordmarkSize, 3.0f);
+    ImGui::SetCursorPos(ImVec2(centerX - wordmark.x * 0.5f, top + logoRadius * 2.0f + 12.0f));
+    trackedText("UNIVERSE", wordmarkSize, pal.text, 3.0f);
+}
+
+void drawLoadingScreen(App* app)
+{
+    const float width = ImGui::GetWindowWidth();
+    const float centerX = width * 0.5f;
+
+    drawBrandBlock(centerX, 62.0f, 30.0f, 15.0f);
+
+    const ImVec2 origin = ImGui::GetWindowPos();
+    icon::drawSpinner(ImGui::GetWindowDrawList(),
+                      ImVec2(origin.x + centerX, origin.y + 190.0f), 11.0f,
+                      static_cast<float>(ImGui::GetTime()), pal.accentBright, 2.2f);
+
+    const char* status = "INITIALIZING";
+    const ImVec2 size = trackedTextSize(status, FontSize::micro, 1.8f);
+    ImGui::SetCursorPos(ImVec2(centerX - size.x * 0.5f, 214.0f));
+    trackedText(status, FontSize::micro, pal.textSecondary, 1.8f);
+
+    drawWindowControls(app);
+}
+
+void drawUnlockScreen(App* app)
+{
+    const float width = ImGui::GetWindowWidth();
+    const float centerX = width * 0.5f;
+    const float fieldWidth = std::min(268.0f, width - 56.0f);
+    const float fieldX = centerX - fieldWidth * 0.5f;
+
+    drawBrandBlock(centerX, 52.0f, 30.0f, 15.0f);
+
+    static char license[192]{};
+    const KeyAuthClient::State state = app->auth ? app->auth->state() : KeyAuthClient::State::Error;
+
+    ImGui::SetCursorPos(ImVec2(fieldX, 176.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::ColorConvertU32ToFloat4(pal.cardHi));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(pal.border));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12, 9));
+    ImGui::SetNextItemWidth(fieldWidth);
+    const bool enterPressed = ImGui::InputTextWithHint(
+        "##license", "License key", license, sizeof(license),
+        ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+
+    const bool canSubmit = state == KeyAuthClient::State::Ready && license[0] != '\0';
+    ImGui::SetCursorPos(ImVec2(fieldX, 220.0f));
+    ImGui::BeginDisabled(!canSubmit);
+    const bool clicked = button("unlock",
+                                state == KeyAuthClient::State::Authenticating ? "CHECKING" : "UNLOCK",
+                                ImVec2(fieldWidth, 36.0f),
+                                canSubmit ? ButtonKind::Primary : ButtonKind::Secondary);
+    ImGui::EndDisabled();
+    if ((clicked || enterPressed) && canSubmit)
+    {
+        if (app->auth->submitLicense(license))
+            std::memset(license, 0, sizeof(license));
+    }
+
+    const bool error = state == KeyAuthClient::State::Error;
+    const ImU32 statusColor = error ? pal.danger
+                                    : (state == KeyAuthClient::State::Authenticated ? pal.success
+                                                                                    : pal.textSecondary);
+    ImGui::SetCursorPos(ImVec2(fieldX, 268.0f));
+    ImGui::PushTextWrapPos(fieldX + fieldWidth);
+    colorText(statusColor, "%s", app->auth ? app->auth->message().c_str()
+                                           : "Authentication is unavailable.");
+    ImGui::PopTextWrapPos();
+
+    if (error)
+    {
+        ImGui::SetCursorPos(ImVec2(fieldX, 316.0f));
+        if (button("retry", "RETRY", ImVec2(fieldWidth, 30.0f), ButtonKind::Secondary, icon::Reload))
+            app->auth->start();
+    }
+
+    ImGui::SetCursorPos(ImVec2(14.0f, ImGui::GetWindowHeight() - 22.0f));
+    trackedText("v1.0", FontSize::micro, pal.textMuted, 1.0f);
+
+    drawWindowControls(app);
 }
 
 } // namespace
 
-void applyStyle(int theme)
+void desiredWindowSize(App* app, int& width, int& height)
 {
-    switch (std::clamp(theme, 0, 3))
+    if (!app)
+        return;
+    switch (stageOf(app))
     {
-        case 1: // Void Purple - the inverse of Arctic: black glass, purple accent
-            kBg = IM_COL32(13, 10, 19, 255); kPanel = IM_COL32(23, 18, 34, 255);
-            kPanelHover = IM_COL32(36, 27, 51, 255); kBorder = IM_COL32(58, 44, 82, 255);
-            kText = IM_COL32(241, 234, 251, 255); kMuted = IM_COL32(154, 139, 181, 255);
-            kCyan = IM_COL32(180, 120, 255, 255); kBlue = IM_COL32(139, 124, 246, 255);
-            kGreen = IM_COL32(74, 222, 128, 255); kRed = IM_COL32(251, 113, 133, 255);
-            kAmber = IM_COL32(251, 191, 36, 255); kButtonBg = IM_COL32(30, 22, 41, 255);
-            kSelected = IM_COL32(59, 35, 101, 255); break;
-        case 2: // Crimson - near-black red
-            kBg = IM_COL32(16, 11, 12, 255); kPanel = IM_COL32(26, 18, 20, 255);
-            kPanelHover = IM_COL32(42, 27, 30, 255); kBorder = IM_COL32(74, 42, 48, 255);
-            kText = IM_COL32(249, 236, 236, 255); kMuted = IM_COL32(176, 142, 147, 255);
-            kCyan = IM_COL32(244, 63, 94, 255); kBlue = IM_COL32(96, 165, 250, 255);
-            kGreen = IM_COL32(52, 211, 153, 255); kRed = IM_COL32(239, 68, 68, 255);
-            kAmber = IM_COL32(245, 158, 11, 255); kButtonBg = IM_COL32(34, 20, 24, 255);
-            kSelected = IM_COL32(76, 29, 36, 255); break;
-        case 3: // Abyss - deep navy, cyan glow
-            kBg = IM_COL32(7, 13, 22, 255); kPanel = IM_COL32(12, 22, 34, 255);
-            kPanelHover = IM_COL32(20, 35, 52, 255); kBorder = IM_COL32(31, 58, 82, 255);
-            kText = IM_COL32(232, 244, 255, 255); kMuted = IM_COL32(126, 147, 168, 255);
-            kCyan = IM_COL32(34, 211, 238, 255); kBlue = IM_COL32(56, 189, 248, 255);
-            kGreen = IM_COL32(45, 212, 191, 255); kRed = IM_COL32(248, 113, 113, 255);
-            kAmber = IM_COL32(251, 191, 36, 255); kButtonBg = IM_COL32(16, 28, 42, 255);
-            kSelected = IM_COL32(14, 58, 74, 255); break;
-        default: // Arctic white
-            kBg = IM_COL32(238, 243, 251, 255); kPanel = IM_COL32(255, 255, 255, 255);
-            kPanelHover = IM_COL32(244, 242, 250, 255); kBorder = IM_COL32(218, 220, 230, 255);
-            kText = IM_COL32(30, 33, 44, 255); kMuted = IM_COL32(108, 115, 134, 255);
-            kCyan = IM_COL32(120, 91, 173, 255); kBlue = IM_COL32(75, 126, 188, 255);
-            kGreen = IM_COL32(41, 151, 124, 255); kRed = IM_COL32(210, 71, 105, 255);
-            kAmber = IM_COL32(176, 119, 31, 255); kButtonBg = IM_COL32(248, 248, 251, 255);
-            kSelected = IM_COL32(232, 222, 247, 255); break;
+        case Stage::Loading: width = 330; height = 290; break;
+        case Stage::Unlock:  width = 390; height = 400; break;
+        default:             width = 660; height = 590; break;
     }
-
-    ImGuiStyle& s = ImGui::GetStyle();
-    s.WindowRounding = 12.0f;
-    s.ChildRounding = 10.0f;
-    s.FrameRounding = 7.0f;
-    s.GrabRounding = 8.0f;
-    s.PopupRounding = 9.0f;
-    s.WindowBorderSize = 0.0f;
-    s.FrameBorderSize = 1.0f;
-    s.WindowPadding = ImVec2(12, 12);
-    s.FramePadding = ImVec2(9, 6);
-    s.ItemSpacing = ImVec2(8, 6);
-    s.ScrollbarSize = 7.0f;
-    s.GrabMinSize = 12.0f;
-
-    ImVec4* c = s.Colors;
-    c[ImGuiCol_Text] = ImGui::ColorConvertU32ToFloat4(kText);
-    c[ImGuiCol_TextDisabled] = ImGui::ColorConvertU32ToFloat4(kMuted);
-    c[ImGuiCol_WindowBg] = ImGui::ColorConvertU32ToFloat4(kBg);
-    c[ImGuiCol_ChildBg] = ImGui::ColorConvertU32ToFloat4(kPanel);
-    c[ImGuiCol_PopupBg] = ImGui::ColorConvertU32ToFloat4(kPanel);
-    c[ImGuiCol_Border] = ImGui::ColorConvertU32ToFloat4(kBorder);
-    c[ImGuiCol_FrameBg] = ImGui::ColorConvertU32ToFloat4(kButtonBg);
-    c[ImGuiCol_FrameBgHovered] = ImGui::ColorConvertU32ToFloat4(kPanelHover);
-    c[ImGuiCol_FrameBgActive] = ImGui::ColorConvertU32ToFloat4(kSelected);
-    c[ImGuiCol_Button] = ImGui::ColorConvertU32ToFloat4(kButtonBg);
-    c[ImGuiCol_ButtonHovered] = ImGui::ColorConvertU32ToFloat4(kPanelHover);
-    c[ImGuiCol_ButtonActive] = ImGui::ColorConvertU32ToFloat4(kSelected);
-    c[ImGuiCol_CheckMark] = ImGui::ColorConvertU32ToFloat4(kCyan);
-    c[ImGuiCol_SliderGrab] = ImGui::ColorConvertU32ToFloat4(kCyan);
-    c[ImGuiCol_SliderGrabActive] = ImGui::ColorConvertU32ToFloat4(kGreen);
-    c[ImGuiCol_Header] = ImGui::ColorConvertU32ToFloat4(kSelected);
-    c[ImGuiCol_HeaderHovered] = ImGui::ColorConvertU32ToFloat4(kPanelHover);
-    c[ImGuiCol_HeaderActive] = ImGui::ColorConvertU32ToFloat4(kSelected);
-    c[ImGuiCol_ScrollbarBg] = ImGui::ColorConvertU32ToFloat4(kBg);
-    c[ImGuiCol_ScrollbarGrab] = ImGui::ColorConvertU32ToFloat4(kBorder);
-    c[ImGuiCol_ScrollbarGrabHovered] = ImGui::ColorConvertU32ToFloat4(kMuted);
-    c[ImGuiCol_ScrollbarGrabActive] = ImGui::ColorConvertU32ToFloat4(kCyan);
-    c[ImGuiCol_Separator] = ImGui::ColorConvertU32ToFloat4(kBorder);
-    ImVec4 selected = ImGui::ColorConvertU32ToFloat4(kSelected);
-    selected.w = 0.75f;
-    c[ImGuiCol_TextSelectedBg] = selected;
 }
 
 void draw(App* app)
@@ -986,15 +952,16 @@ void draw(App* app)
         return;
 
     // Apply the palette before any backgrounds are submitted. Theme changes
-    // made inside the Setup page otherwise left the already-drawn page white
-    // until a later frame on some drivers.
+    // made inside the Setup page otherwise left the already-drawn page on the
+    // previous palette until a later frame on some drivers.
     static int appliedTheme = -1;
-    const int requestedTheme = std::clamp(app->settings.uiTheme, 0, 3);
+    const int requestedTheme = std::clamp(app->settings.uiTheme, 0, kThemeCount - 1);
     if (appliedTheme != requestedTheme)
     {
         applyStyle(requestedTheme);
         appliedTheme = requestedTheme;
     }
+    setSoundsEnabled(app->settings.uiSounds);
 
     static int page = 0;
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -1006,39 +973,45 @@ void draw(App* app)
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
                  ImGuiWindowFlags_NoBringToFrontOnFocus);
 
-    const ImVec2 bgPos = ImGui::GetWindowPos();
-    const ImVec2 bgEnd(bgPos.x + ImGui::GetWindowWidth(), bgPos.y + ImGui::GetWindowHeight());
-    ImGui::GetWindowDrawList()->AddRectFilledMultiColor(
-        bgPos, bgEnd,
-        kPanel, kBg, kBg, kPanel);
-
-    if (!app->auth || !app->auth->authenticated())
+    const Stage stage = stageOf(app);
+    if (stage == Stage::Main)
     {
-        drawAuthGate(app);
+        drawMainBackdrop();
+        drawTitleBar(app);
+        page = drawSidebar(page);
+
+        const float pageWidth = ImGui::GetWindowWidth() - kSidebarWidth - kPagePadding * 2.0f;
+        const float pageHeight = ImGui::GetWindowHeight() - kTitleBarHeight - kFooterHeight - 12.0f;
+        ImGui::SetCursorPos(ImVec2(kSidebarWidth + kPagePadding, kTitleBarHeight + 10.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::BeginChild("##page", ImVec2(pageWidth, pageHeight),
+                          ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+        // One scope per page keeps controls unique even when two pages reuse
+        // the same component ids.
+        if (page == 0)      { ImGui::PushID("page_aim");    drawAimPage(app);    ImGui::PopID(); }
+        else if (page == 1) { ImGui::PushID("page_visual"); drawVisualPage(app); ImGui::PopID(); }
+        else                { ImGui::PushID("page_setup");  drawSetupPage(app);  ImGui::PopID(); }
+        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+
+        drawFooter();
     }
     else
     {
-        drawHeader(app);
-        page = drawNavigation(page, app->settings.uiSounds);
-
-        ImGui::SetCursorPos(ImVec2(12, 108));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::ColorConvertU32ToFloat4(kBg));
-        ImGui::BeginChild("##page", ImVec2(ImGui::GetWindowWidth() - 24, ImGui::GetWindowHeight() - 136),
-                          ImGuiChildFlags_None, 0);
-        if (page == 0) drawTrackingPage(app);
-        else if (page == 1) drawVisualPage(app);
-        else drawSetupPage(app);
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar();
-
-        ImGui::SetCursorPos(ImVec2(14, ImGui::GetWindowHeight() - 21));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-        ImGui::TextUnformatted("INSERT  SHOW / HIDE");
-        ImGui::SameLine(ImGui::GetWindowWidth() - 100);
-        ImGui::TextUnformatted("v1.0");
-        ImGui::PopStyleColor();
+        drawSpaceBackdrop();
+        if (stage == Stage::Loading)
+        {
+            ImGui::PushID("loading");
+            drawLoadingScreen(app);
+            ImGui::PopID();
+        }
+        else
+        {
+            ImGui::PushID("unlock");
+            drawUnlockScreen(app);
+            ImGui::PopID();
+        }
     }
 
     ImGui::End();

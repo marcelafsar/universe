@@ -177,7 +177,7 @@ void Settings::fromJson(const nlohmann::json& j)
     holdVirtualKey = std::clamp(holdVirtualKey, 1, 254);
     fpsCap = std::clamp(fpsCap, 30, 1000);
     triggerDelayMs = std::clamp(triggerDelayMs, 0, 250);
-    uiTheme = std::clamp(uiTheme, 0, 3);
+    uiTheme = std::clamp(uiTheme, 0, 4);
     monitorIndex = std::max(0, monitorIndex);
 
     if (version < 3)

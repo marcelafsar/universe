@@ -168,9 +168,12 @@ add_executable(UniverseAi WIN32
 
     src/pipeline/vision_pipeline.h src/pipeline/vision_pipeline.cpp
 
-    src/gui/app.h      src/gui/app.cpp
-    src/gui/ui.h       src/gui/ui.cpp
-    src/gui/sound_fx.h src/gui/sound_fx.cpp
+    src/gui/app.h        src/gui/app.cpp
+    src/gui/ui.h         src/gui/ui.cpp
+    src/gui/ui_theme.h   src/gui/ui_theme.cpp
+    src/gui/ui_widgets.h src/gui/ui_widgets.cpp
+    src/gui/ui_icons.h   src/gui/ui_icons.cpp
+    src/gui/sound_fx.h   src/gui/sound_fx.cpp
 )
 
 target_include_directories(UniverseAi PRIVATE src)

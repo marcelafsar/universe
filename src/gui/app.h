@@ -58,6 +58,8 @@ public:
     bool chooseModelFile();
     void useDefaultModel();
     void requestPipelineRestart() { m_restartRequested = true; }
+    // Resizes the window around its current centre (loader -> unlock -> panel).
+    void setWindowSize(int width, int height);
     // Interception driver health (backed by InterceptionManager).
     std::string interceptionStatus();
     bool interceptionReady();
@@ -80,6 +82,10 @@ private:
 
     HWND m_hwnd = nullptr;
     WNDCLASSEXW m_wc{};
+    int m_windowWidth = 0;
+    int m_windowHeight = 0;
+    HICON m_iconLarge = nullptr;
+    HICON m_iconSmall = nullptr;
     WNDCLASSEXW m_debugWc{};
     WNDCLASSEXW m_fovWc{};
 

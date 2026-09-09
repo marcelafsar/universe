@@ -1,6 +1,7 @@
 #include "gui/app.h"
 
 #include "gui/ui.h"
+#include "gui/ui_icons.h"
 #include "aim/aim_point.h"
 #include "input/input_factory.h"
 #include "input/interception_manager.h"
@@ -150,6 +151,8 @@ App::~App()
         UnregisterClassW(m_debugWc.lpszClassName, m_debugWc.hInstance);
     if (m_fovWc.hInstance)
         UnregisterClassW(m_fovWc.lpszClassName, m_fovWc.hInstance);
+    if (m_iconLarge) DestroyIcon(m_iconLarge);
+    if (m_iconSmall) DestroyIcon(m_iconSmall);
 }
 
 LRESULT CALLBACK App::wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -167,7 +170,7 @@ LRESULT CALLBACK App::wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             const int y = GET_Y_LPARAM(lParam);
             RECT client{};
             GetClientRect(hwnd, &client);
-            if (x >= 0 && x < client.right - 112 && y >= 0 && y < 56)
+            if (x >= 0 && x < client.right - 78 && y >= 0 && y < 44)
             {
                 POINT cursor{};
                 RECT rect{};
@@ -238,11 +241,17 @@ bool App::createWindow()
     m_wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     m_wc.hbrBackground = nullptr;
     m_wc.lpszClassName = L"UniverseAiWindow";
+    // The Universe mark is rasterised from the same vector definition the UI
+    // draws, so the shell icon and the in-app logo never drift apart.
+    m_iconLarge = ui::icon::createAppIcon(32);
+    m_iconSmall = ui::icon::createAppIcon(16);
+    m_wc.hIcon = m_iconLarge;
+    m_wc.hIconSm = m_iconSmall;
     if (!RegisterClassExW(&m_wc))
         return false;
 
-    const int w = 720;
-    const int h = 680;
+    const int w = 330; // loader footprint; ui::desiredWindowSize() grows it
+    const int h = 290;
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     m_panelAnchorX = work.right - w - 24;
@@ -258,7 +267,11 @@ bool App::createWindow()
     if (!m_hwnd)
         return false;
 
+    m_windowWidth = w;
+    m_windowHeight = h;
     SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    if (m_iconLarge) SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(m_iconLarge));
+    if (m_iconSmall) SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(m_iconSmall));
     SetLayeredWindowAttributes(m_hwnd, 0, 255, LWA_ALPHA);
     SetWindowDisplayAffinity(m_hwnd, settings.streamProof ? 0x00000011 : WDA_NONE);
 
@@ -303,10 +316,8 @@ bool App::createDeviceResources()
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    const std::filesystem::path fontPath = exeDir / "Roboto-Medium.ttf";
-    if (std::filesystem::exists(fontPath))
-        io.FontDefault = io.Fonts->AddFontFromFileTTF(fontPath.string().c_str(), 15.0f);
-    ImGui::StyleColorsLight();
+    ui::loadFonts(exeDir.string());
+    ImGui::StyleColorsDark();
     ui::applyStyle(settings.uiTheme);
 
     if (!ImGui_ImplWin32_Init(m_hwnd))
@@ -361,6 +372,8 @@ bool App::createDebugWindow()
     m_debugWc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     m_debugWc.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     m_debugWc.lpszClassName = L"UniverseAiDebugWindow";
+    m_debugWc.hIcon = m_iconLarge;
+    m_debugWc.hIconSm = m_iconSmall;
     if (!RegisterClassExW(&m_debugWc))
         return false;
 
@@ -784,6 +797,43 @@ void App::setPanelVisible(bool visible)
     }
 }
 
+void App::setWindowSize(int width, int height)
+{
+    if (!m_hwnd || (width == m_windowWidth && height == m_windowHeight))
+        return;
+
+    // Grow/shrink around the window's current centre so the startup stages
+    // expand in place instead of jumping across the desktop.
+    RECT current{};
+    GetWindowRect(m_hwnd, &current);
+    const int centerX = (current.left + current.right) / 2;
+    const int centerY = (current.top + current.bottom) / 2;
+
+    // Clamp against the work area of the monitor the window is actually on.
+    // SPI_GETWORKAREA only reports the primary display, which would drag the
+    // panel back to the primary monitor on every stage change.
+    RECT work{};
+    HMONITOR monitor = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (monitor && GetMonitorInfoW(monitor, &info))
+        work = info.rcWork;
+    else
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+
+    int left = centerX - width / 2;
+    int top = centerY - height / 2;
+    left = std::clamp(left, static_cast<int>(work.left), std::max<int>(work.left, work.right - width));
+    top = std::clamp(top, static_cast<int>(work.top), std::max<int>(work.top, work.bottom - height));
+
+    m_windowWidth = width;
+    m_windowHeight = height;
+    m_panelAnchorX = left;
+    m_panelAnchorY = top;
+    SetWindowPos(m_hwnd, nullptr, left, top, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    m_swapChainDirty = true;
+}
+
 void App::updatePanelAnimation()
 {
     const ULONGLONG now = GetTickCount64();
@@ -1103,6 +1153,12 @@ int App::run()
         }
         if (pipelineStarted)
             pipeline->syncLiveSettings(settings);
+        {
+            int wantWidth = m_windowWidth;
+            int wantHeight = m_windowHeight;
+            ui::desiredWindowSize(this, wantWidth, wantHeight);
+            setWindowSize(wantWidth, wantHeight);
+        }
         processHotkeys();
         updatePanelAnimation();
         MSG msg;
@@ -1159,7 +1215,7 @@ void App::renderFrame()
     if (!m_rtv)
         return;
 
-    const float clearColor[4] = { 0.975f, 0.978f, 0.990f, 1.0f };
+    const float clearColor[4] = { 0.031f, 0.039f, 0.071f, 1.0f }; // #080A12
     m_context->OMSetRenderTargets(1, &m_rtv, nullptr);
     m_context->ClearRenderTargetView(m_rtv, clearColor);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

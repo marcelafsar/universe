@@ -69,7 +69,7 @@ void KeyAuthClient::start()
             {
                 Logger::error("KeyAuth initialization failed: " + m_api->response.message);
                 setState(State::Error, m_api->response.message.empty()
-                    ? "KeyAuth initialization failed." : m_api->response.message);
+                    ? "Could not reach the license service." : m_api->response.message);
             }
         }
         catch (const std::exception& e)
@@ -78,7 +78,7 @@ void KeyAuthClient::start()
         }
         catch (...)
         {
-            setState(State::Error, "KeyAuth initialization failed unexpectedly.");
+            setState(State::Error, "Could not reach the license service.");
         }
     });
 }

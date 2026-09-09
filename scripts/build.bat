@@ -30,18 +30,43 @@ if defined CLEAN (
 )
 
 echo == Configuring (%BUILD_TYPE%) ==
+rem NOTE: `if errorlevel 1` tests "errorlevel >= 1" and therefore misses
+rem NEGATIVE exit codes. A link failure (LNK1104, e.g. when the previous exe
+rem is still running) exits -1, which slipped through and printed "Build OK"
+rem over a stale binary. Every step below compares against 0 explicitly.
 call "%VCVARS%" >nul 2>&1
-if errorlevel 1 (
-    echo [ERROR] vcvars64 failed to initialize.
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" (
+    echo.
+    echo [BUILD FAILED] vcvars64 failed to initialize ^(exit code %RC%^).
     exit /b 1
 )
 
 "%CMAKE%" -G Ninja -DCMAKE_BUILD_TYPE=%BUILD_TYPE% -B "%BUILD_DIR%" -S "%~dp0.."
-if errorlevel 1 exit /b 1
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" (
+    echo.
+    echo [BUILD FAILED] CMake configure exited with code %RC%. See output above.
+    exit /b 1
+)
 
 echo == Building ==
 "%CMAKE%" --build "%BUILD_DIR%"
-if errorlevel 1 exit /b 1
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" (
+    echo.
+    echo [BUILD FAILED] cmake --build exited with code %RC%. See the compiler
+    echo                and linker output above. No new binary was produced,
+    echo                so any existing UniverseAi.exe is STALE - do not run
+    echo                or test it.
+    exit /b 1
+)
+
+if not exist "%BUILD_DIR%\UniverseAi.exe" (
+    echo.
+    echo [BUILD FAILED] Build reported success but UniverseAi.exe is missing.
+    exit /b 1
+)
 
 echo.
 echo Build OK: %BUILD_DIR%\UniverseAi.exe

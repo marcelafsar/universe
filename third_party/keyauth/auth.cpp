@@ -1053,7 +1053,7 @@ KeyAuth::api::Tfa& KeyAuth::api::Tfa::handleInput(KeyAuth::api& instance) {
         std::string code;
         std::cin >> code;
 
-        instance.enable2fa(code);
+        return instance.enable2fa(code);
     }
     else {
 
@@ -1064,7 +1064,7 @@ KeyAuth::api::Tfa& KeyAuth::api::Tfa::handleInput(KeyAuth::api& instance) {
 		std::string code;
 		std::cin >> code;
 
-		instance.disable2fa(code);
+		return instance.disable2fa(code);
 	}
 
 }
