@@ -126,6 +126,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     if (!m_hasSettings || !settings.trackingEnabled)
     {
         m_hasLock = false;
+        recenterStick();
         m_lockedSlot = -1;
         resetTracks();
         m_confirmFrames = 0;
@@ -138,6 +139,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     if (!m_input || !m_input->isReady())
     {
         m_hasLock = false;
+        recenterStick();
         m_lockedSlot = -1;
         resetTracks();
         m_confirmFrames = 0;
@@ -149,6 +151,7 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     if (!holdKeyActive(settings))
     {
         m_hasLock = false;
+        recenterStick();
         m_lockedSlot = -1;
         resetTracks();
         m_confirmFrames = 0;
@@ -166,15 +169,28 @@ int AimController::tick(const std::vector<Detection>& detections, int captureW, 
     const float contextFov = std::max(1.0f, std::min(captureW, captureH) * 0.5f);
     const float confThreshold = static_cast<float>(settings.confidenceThreshold) / 100.0f;
 
+    const bool wasAiming = (m_lockedSlot >= 0);
+    int result = -1;
     if (settings.enhancedLowFov)
     {
         // Lock FOV stays user-sized; only the capture (context) grows.
         const int lock = std::clamp(settings.lockFov, 1, std::max(captureW, captureH));
-        return tickEnhanced(detections, captureW, captureH, settings, cx, cy,
-                            lock, confThreshold);
+        result = tickEnhanced(detections, captureW, captureH, settings, cx, cy,
+                              lock, confThreshold);
     }
-    return tickLegacy(detections, captureW, captureH, settings, cx, cy,
-                      contextFov, confThreshold);
+    else
+    {
+        result = tickLegacy(detections, captureW, captureH, settings, cx, cy,
+                            contextFov, confThreshold);
+    }
+    // Lost the target mid-track with no move emitted: recenter so a
+    // velocity-style back end (gamepad stick) doesn't keep drifting.
+    if (result < 0 && wasAiming)
+    {
+        m_lockedSlot = -1;
+        recenterStick();
+    }
+    return result;
 }
 
 int AimController::tickLegacy(const std::vector<Detection>& detections, int captureW, int captureH,
@@ -311,12 +327,16 @@ void AimController::emitMove(float targetX, float targetY, float cx, float cy,
     float dy = targetY - cy;
     const float dist = std::sqrt(dx * dx + dy * dy);
 
-    // Deadzone: within a few px of the aim point we stop.
+    // Deadzone: within a few px of the aim point we stop. Recenter
+    // explicitly: velocity-style back ends (gamepad stick) hold their last
+    // deflection otherwise and drift forever, fighting the real mouse.
+    // Mouse back ends ignore (0,0), so this is free for them.
     if (dist < settings.deadzone)
     {
         m_smoothDx = 0.0f;
         m_smoothDy = 0.0f;
         m_fractionalX = m_fractionalY = 0.0f;
+        recenterStick();
         return;
     }
 

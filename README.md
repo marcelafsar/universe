@@ -1,117 +1,75 @@
 # Universe AI
-Helps players with cerebral palsy.
-Real-time object detection vision assist with a compact Dear ImGui overlay.
-Capture -> ONNX Runtime (or TensorRT) inference -> YOLO end-to-end decode ->
-smooth mouse moves via the Interception driver, with an opt-in debug preview.
 
-## Features
+**Real-time visual assistance for Windows players, including people with cerebral palsy.** Universe AI watches the center of a chosen display, highlights detected targets and can assist with aiming. You can check the live preview before enabling any movement.
 
-- **Capture** — DXGI Desktop Duplication of one square FOV centered on the
-  display (or on an explicitly named game window)
-  (OBS-style `GameCapture` wrapper keeps the same API if you swap in an
-  OBS hook back end later).
-- **Inference** — ONNX Runtime DirectML on Windows by default, using the active
-  GPU with an optimized multi-core CPU fallback. TensorRT remains optional
-  (`-DUA_USE_TENSORRT=ON` + TensorRT SDK).
-- **Model** — YOLO end-to-end NMS model: `reference-best.fp16.onnx`
-  ([1,3,640,640] -> [1,300,6] `[x1,y1,x2,y2,conf,class]`) with normalized
-  0..1 RGB input. DirectML prefers the supplied FP16 graph and automatically
-  falls back to `reference-best.onnx` when FP16 is unavailable.
-- **Aim Assist** — FOV circle target picking (closest to crosshair), clearly
-  separated Head/Chest/Body aim zones with direct ±150 px X/Y offsets,
-  extended speed/damp ranges,
-  overshoot dampening, EMA smoothing, deadzone, four-frame confirmation, and
-  Auto Assist or bindable Hold to Assist modes.
-- **UI** — compact, borderless, always-on-top control overlay with animated
-  hide/show (`Insert`), a prominent live tracking state, and config persistence.
-- **Debug preview** — opt-in standalone square window matching the exact FOV;
-  capture display is off by default, shows measured capture/AI FPS, and is
-  never embedded in the control UI.
-- **Performance** — independent VSync and optional 30–1000 software FPS cap,
-  live FOV resizing without model reloads, DirectML GPU inference, recycled
-  capture buffers, and optional fast direct-CHW preprocessing.
-- **On-screen visuals** — click-through FOV circle, target boxes, head markers,
-  and locked-target tracer. UI windows are excluded from capture so the model
-  cannot detect its own overlays.
+[Install on Windows](#install-on-windows) · [First session](#first-session) · [Controls](#controls) · [Troubleshooting](#troubleshooting)
 
-## Layout
+## Install on Windows
 
-```
-src/
-  core/       config, logger, timer, detection (+NMS), Frame
-  capture/    ICaptureSource, DxgiCapture, GameCapture wrapper, factory
-  vision/     preprocess (letterbox+CHW), postprocess ([1,300,6] decode), overlay+PNG
-  inference/  IInferenceEngine, OnnxEngine, TensorRtEngine, factory
-  input/      IInput, InterceptionInput (runtime LoadLibrary of interception.dll)
-  aim/        AimController (target pick + move math)
-  pipeline/   VisionPipeline (capture + inference threads, handoffs)
-  gui/        App (Win32+D3D11+ImGui shell), ui (control panel), imgui backends
-third_party/
-  onnxruntime/   include/ lib/ bin/  (NuGet Microsoft.ML.OnnxRuntime 1.28.0)
-  imgui/         Dear ImGui 1.93.0 WIP
-  interception/  interception.h + interception.dll
-  nlohmann/      json.hpp (v3.11.3)
-  models/        best.onnx (FP32), best.engine, best.fp16.onnx, best.pt
-```
+Start with **Windows 10 or 11 x64**, a working graphics driver, internet access and a Universe AI license key. You may need administrator approval for Microsoft setup and the optional mouse driver. Allow several GB of free space for the C++ tools.
 
-## Prerequisites
+1. Extract the **entire project** into a writable folder such as `C:\Users\YourName\UniverseAI`. Keep `src`, `scripts`, `third_party` and `refrence` together.
+2. Double-click **[install.bat](install.bat)** in the top folder. Run it normally. Windows will prompt for elevation when needed.
+3. Let Microsoft setup finish and keep the console open while the app compiles. If setup requests a restart, restart Windows and run `install.bat` again.
+4. Choose whether to install **Interception**. Press **Enter** to skip it for preview, or type **Y** for the default mouse output. The bundled installer is unsigned and installs a system-wide driver. Only proceed if you trust your copy. Restart Windows before using newly installed mouse output.
+5. Universe AI opens after setup. Enter your license key and select **Unlock**.
 
-- Visual Studio 2026 Community with Desktop C++ workload
-  (adjust `VCDIR` in `scripts\build.bat` if installed elsewhere).
-- Interception driver installed for mouse moves:
-  run `refrence\installers\install-interception.exe` once as admin.
-  Without it the app still runs; aim moves are disabled.
+**Next time**, open **UniverseAi.exe** from `build\install` on your computer. Keep the executable beside its models and DLLs. To update the build after a source change, close the app and run `install.bat` again.
 
-## Build
+<details>
+<summary>What does setup install?</summary>
 
-```bat
-scripts\build.bat release
-```
+| Component | How setup handles it |
+| --- | --- |
+| MSVC, Windows SDK, CMake and Ninja | Reuses compatible Visual Studio 2022 or newer C++ tools. Downloads Microsoft Build Tools if needed. |
+| Visual C++ x64 runtime | Checks against the selected compiler toolset and runs Microsoft's redistributable installer if needed. |
+| ONNX Runtime, DirectML, models, font and input libraries | Builds or copies the files included in the project. |
+| Interception | Offers a separate driver installation for mouse output. |
 
-Output: `build\UniverseAi.exe` + `onnxruntime.dll`, `interception.dll`,
-`best.onnx`, `best.engine` copied next to the exe automatically.
+The standard build uses DirectML and KeyAuth. It requires no Python, Git, CUDA or TensorRT installation. Gamepad mode requires a separate ViGEmBus installation. Pi Mouse requires configured hardware and the scripts from [pi/uamouse](pi/uamouse).
 
-## Release package
+</details>
 
-```bat
-scripts\package_release.bat
-```
+## First session
 
-Builds Release, runs both smoke tests, stages an audited allowlist into
-`dist\UniverseAi\` (+ `dist\UniverseAi.zip`), then proves the staged files
-load the production model and infer on DirectML. The dev `build\` tree is
-never distributed. Developer tests can be skipped at configure time with
-`-DUA_BUILD_TESTS=OFF`. End users need the
-[Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
-(x64) alongside the package.
+1. **Choose the screen.** Open **Setup → Input → Display** and select the monitor you want to capture. Switching monitors restarts capture.
+2. **Check the picture.** In **Visual → Debug**, enable **FOV debug window** and **Debug annotations**. The square preview shows the exact area being analyzed. Move something on the selected screen to confirm the preview updates.
+3. **Check input.** For mouse assistance, select **Interception** under **Setup → Input**. With the pointer away from the screen edge, select **Test +50px**. The pointer should move right. You can skip this step for visual assistance alone.
+4. **Try Hold mode.** Under **Aim → General**, choose **Hold**. The default binding is **Shift**. Click the binding to change it. Turn on **Aim Assist** with **F2**, then hold the bound key to assist and release it to stop. **Auto** assists whenever a target is confirmed while Aim Assist is on.
+5. **Save your settings.** Select **Setup → App → Save**. The app also saves on normal exit.
 
-## Run
+## Controls
 
-```
-build\UniverseAi.exe
-```
+| Control | Effect |
+| --- | --- |
+| **Insert** | Shows or hides the panel. Assistance can stay active while hidden. |
+| **F2** | Toggles Aim Assist after unlocking. Check the status on the Aim page. |
+| **Visual → Overlay** | Controls the field-of-view circle, target boxes and markers. |
+| **Visual → Crosshair** | Adjusts the crosshair with a live preview. |
+| **Visual → Performance** | Sets VSync and the frame-rate limit. |
 
-- Capture uses the center of the selected display by default. Pick the display
-  in SETUP -> Display (switching restarts the capture pipeline).
-- Tracking and the FOV debug window start off for safety. Use `Insert` to hide
-  or reopen the control overlay.
-- The maximum FPS setting is a ceiling rather than a guarantee. `SCREEN` and
-  `AI` count fresh frames supplied by Desktop Duplication, while `CAPACITY`
-  reports the measured preprocessing/inference throughput. A 60 Hz desktop
-  cannot provide 240 distinct screen frames even when model capacity exceeds
-  240 FPS.
-- Config is saved to `config.json` next to the exe (also via File menu /
-  Save Configuration button).
-- Logs go to `logs\ua.log` next to the exe.
+If movement overshoots, lower **Response speed** or increase **Target damp**. Change one setting at a time. For visual feedback only, leave **Aim Assist** and **Trigger** off.
 
-## Notes
+## Troubleshooting
 
-- The shipped `reference-best.onnx` is the FP32 conversion of the exact
-  `refrence/best.fp16.onnx` model
-  (done in `third_party\downloads\fix_fp16.py`) so the CPU ONNX Runtime
-  build can run it. Preprocessing supplies normalized RGB float input in 0..1
-  and startup validates the model contract as `[1,3,640,640] -> [1,300,6]`.
-- TensorRT: set `backend=tensorrt` in config and provide `best.engine`
-  built from the same model.
-- `third_party\models\best.fp16.onnx` and `best.pt` are the originals;
-  they are not copied to the build output.
+| Symptom | What to check |
+| --- | --- |
+| Setup reports a missing source file | Extract the full project again. A standalone copy of the batch file cannot build the app. |
+| Build tools are missing after setup | In Visual Studio Installer, select **Desktop development with C++**, the x64 tools, CMake tools and a Windows SDK. Then rerun setup. |
+| Build fails while linking | Close any running copy of Universe AI and retry. Check the first compiler or linker error above the failure message. |
+| A model or DLL is missing | Close the app and rename `build\install` to `build\install-backup`. Rerun setup and restore your saved configuration if needed. |
+| Preview shows the wrong screen | Check **Setup → Input → Display**. Look at **Setup → Engine** and **Setup → Model** for capture and inference status. |
+| Mouse input is offline | Restart after driver installation. Open **Setup → Input** and review the status. **Check / Repair** can request administrator access to install the driver. |
+| FPS is below the configured limit | The limit is a ceiling. A static desktop may produce very few new frames. Compare fresh frames with inference capacity while the screen changes. |
+
+Settings are in `build\install\config.json`. For startup or capture errors, check `build\install\logs\ua.log`.
+
+## Developer notes
+
+Run `install.bat --build-only` to check prerequisites, compile the x64 Release target and verify runtime files without prompting for Interception or launching the app.
+
+The capture pipeline uses DXGI Desktop Duplication. The ONNX model takes normalized RGB input shaped `[1, 3, 640, 640]` and returns `[1, 300, 6]` with box coordinates, confidence and class. The standard build includes FP16 and FP32 models.
+
+- [Build configuration](CMakeLists.txt) contains the backend options and runtime copy steps.
+- [Pipeline](src/pipeline) connects [capture](src/capture), [inference](src/inference) and [vision processing](src/vision).
+- [Smoke tests](tests) are available in a separate CMake build with `UA_BUILD_TESTS=ON`.

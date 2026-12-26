@@ -223,6 +223,7 @@ void drawFrameLabel(Frame& frame, const std::string& text)
 
 App::~App()
 {
+    std::lock_guard<std::mutex> lock(m_pipelineMutex);
     if (pipeline)
         pipeline->stop();
 
@@ -1090,8 +1091,21 @@ void App::refreshInterceptionDriver(bool allowInstall)
 
 bool App::testInterceptionMove(std::string& detail)
 {
+    // Held for the whole test so a concurrent input swap cannot destroy the
+    // back end mid-move (use-after-free crash).
+    std::lock_guard<std::mutex> lock(m_pipelineMutex);
     // Prefer the live pipeline input when it is ready so the test exercises
     // the exact path aim moves use. Otherwise probe via the manager.
+    // Gamepad sticks don't move the desktop cursor: hold full-right for 2s
+    // (camera must turn wherever a pad works), then recenter.
+    if (input && input->isReady() && input->transport() == "ViGEm Xbox 360")
+    {
+        input->holdTest(2000);
+        const std::string verdict = input->selfTest();
+        detail = "Stick held full-right 2s, recentered. " + verdict;
+        Logger::info(std::string("gamepad: UI test move -> ") + detail);
+        return true;
+    }
     if (input && input->isReady())
     {
         POINT before{};
@@ -1110,8 +1124,43 @@ bool App::testInterceptionMove(std::string& detail)
     return InterceptionManager::testMove50px(exeDir, detail);
 }
 
+bool App::switchInputMethod(std::string& detail)
+{
+    // The inference thread reads the input pointer inside tick(). Swapping
+    // it live raced and crashed — so stop the pipeline, swap, restart.
+    // Serialized with restartPipeline(): both run stop()/start() sequences
+    // that must never interleave (or threads get launched twice).
+    // NOTE: no GUI calls in here — this runs on a background thread.
+    std::lock_guard<std::mutex> lock(m_pipelineMutex);
+    const bool wasRunning = pipeline && pipeline->running();
+    if (wasRunning)
+        pipeline->stop();
+
+    auto backend = createInput(settings);
+    const bool ready = backend && backend->isReady();
+    const std::string method = settings.inputMethod;
+
+    input = std::move(backend);
+    if (pipeline)
+        pipeline->setInput(input.get());
+    if (wasRunning && !pipeline->start())
+        Logger::error("app: pipeline failed to restart after input switch");
+
+    if (ready)
+        detail = "Input method: " + method + " (READY).";
+    else
+        detail = "Input method: " + method + " (OFFLINE - backend unavailable).";
+    Logger::info(std::string("app: ") + detail);
+    return ready;
+}
+
+// Game auto-load machinery removed (Arduino era: no drivers to load).
+
+// Game auto-load machinery removed (Arduino era: no drivers to load).
+
 void App::restartPipeline()
 {
+    std::lock_guard<std::mutex> lock(m_pipelineMutex);
     if (!pipeline)
         return;
     pipeline->stop();
@@ -1345,8 +1394,11 @@ int App::run()
     }
 
     timeEndPeriod(1);
-    if (pipelineStarted)
-        pipeline->stop();
+    {
+        std::lock_guard<std::mutex> lock(m_pipelineMutex);
+        if (pipelineStarted)
+            pipeline->stop();
+    }
     return 0;
 }
 

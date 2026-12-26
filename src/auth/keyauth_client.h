@@ -11,6 +11,10 @@ namespace KeyAuth { class api; }
 namespace ua
 {
 
+// KeyAuthClient fronts both licensing flavors behind one API:
+//   - KeyAuth flavor  (UA_USE_KEYAUTH=1): full network license flow.
+//   - No-auth flavor  (flag absent):      local stub that starts
+//     Authenticated, so the App/Ui gate passes straight through.
 class KeyAuthClient
 {
 public:
@@ -44,7 +48,9 @@ public:
 private:
     void setState(State state, std::string message);
 
+#ifdef UA_USE_KEYAUTH
     std::unique_ptr<KeyAuth::api> m_api;
+#endif
     std::thread m_worker;
     std::atomic<State> m_state{ State::Starting };
     mutable std::mutex m_messageMutex;

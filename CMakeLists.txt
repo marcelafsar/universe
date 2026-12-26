@@ -22,6 +22,11 @@ set(UA_THIRD_PARTY ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 option(UA_USE_TENSORRT "Build TensorRT inference backend (requires TensorRT SDK)" OFF)
 option(UA_USE_CUDA_EP "Enable ONNX Runtime CUDA execution provider" OFF)
 option(UA_USE_DIRECTML "Use ONNX Runtime DirectML GPU execution on Windows" ON)
+# Licensing flavor: ON links the official KeyAuth SDK and gates the app
+# behind a license key. OFF builds a no-auth flavor where the client stub
+# authenticates locally (dev / personal builds). Selected by
+# scripts/build-keyauth.bat vs scripts/build-nokeyauth.bat.
+option(UA_USE_KEYAUTH "Build with KeyAuth licensing (requires KeyAuth SDK in third_party/keyauth)" ON)
 
 # ============================================================
 # ImGui
@@ -42,6 +47,21 @@ if(MSVC)
 endif()
 
 # ============================================================
+# ViGEm client (MIT, nefarius/ViGEmClient) - feeds the virtual Xbox pad.
+# The bus driver itself (ViGEmBus 1.22.0, production-signed) installs from
+# its official setup; this is only the user-mode client.
+# ============================================================
+add_library(ua_vigem STATIC
+    ${UA_THIRD_PARTY}/vigem/src/ViGEmClient.cpp
+)
+target_include_directories(ua_vigem PUBLIC
+    ${UA_THIRD_PARTY}/vigem/include
+    ${UA_THIRD_PARTY}/vigem/src)
+if(MSVC)
+    target_compile_options(ua_vigem PRIVATE /W1 /utf-8)
+endif()
+
+# ============================================================
 # nlohmann json
 # ============================================================
 add_library(ua_json INTERFACE)
@@ -54,8 +74,11 @@ add_library(ua_interception INTERFACE)
 target_include_directories(ua_interception INTERFACE ${UA_THIRD_PARTY}/interception)
 
 # ============================================================
-# KeyAuth API 1.3 (official C++ SDK)
+# KeyAuth API 1.3 (official C++ SDK) - only for the KeyAuth flavor.
+# The no-KeyAuth flavor skips this entirely; src/auth/keyauth_client.cpp
+# compiles to a local stub in that case (see UA_USE_KEYAUTH below).
 # ============================================================
+if(UA_USE_KEYAUTH)
 set(KEYAUTH_DIR ${UA_THIRD_PARTY}/keyauth)
 add_library(ua_keyauth STATIC
     ${KEYAUTH_DIR}/auth.cpp
@@ -79,6 +102,7 @@ target_link_libraries(ua_keyauth PUBLIC
     rpcrt4 httpapi psapi wintrust dnsapi bcrypt)
 if(MSVC)
     target_compile_options(ua_keyauth PRIVATE /W1 /bigobj)
+endif()
 endif()
 
 # ============================================================
@@ -159,6 +183,9 @@ add_executable(UniverseAi WIN32
 
     src/input/iinput.h
     src/input/interception_input.h src/input/interception_input.cpp
+    src/input/sendinput_input.h src/input/sendinput_input.cpp
+    src/input/gamepad_input.h src/input/gamepad_input.cpp
+    src/input/pimouse_input.h src/input/pimouse_input.cpp
     src/input/interception_manager.h src/input/interception_manager.cpp
     src/input/input_factory.h      src/input/input_factory.cpp
 
@@ -178,11 +205,17 @@ add_executable(UniverseAi WIN32
 )
 
 target_include_directories(UniverseAi PRIVATE src)
+# KeyAuth flavor links the SDK; the no-KeyAuth flavor compiles the auth
+# client as a local stub instead (no network, no key prompt).
+if(UA_USE_KEYAUTH)
+    target_link_libraries(UniverseAi PRIVATE ua_keyauth)
+    target_compile_definitions(UniverseAi PRIVATE UA_USE_KEYAUTH=1)
+endif()
 target_link_libraries(UniverseAi PRIVATE
     ua_imgui
     ua_json
     ua_interception
-    ua_keyauth
+    ua_vigem
     ua_onnxruntime
     ua_tensorrt
     d3d11
@@ -191,6 +224,8 @@ target_link_libraries(UniverseAi PRIVATE
     dwmapi
     winmm
     comdlg32
+    hid
+    setupapi
 )
 
 target_compile_definitions(UniverseAi PRIVATE
@@ -261,7 +296,6 @@ endif()
 # Configure with -DUA_BUILD_TESTS=OFF for a production tree that does not
 # even build them.
 option(UA_BUILD_TESTS "Build developer smoke tests and dist_check" ON)
-
 if(UA_BUILD_TESTS)
 # Lightweight regression test for semantic aim zones and direct pixel offsets.
 add_executable(aim_controller_smoke

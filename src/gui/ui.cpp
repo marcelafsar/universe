@@ -439,6 +439,9 @@ void drawAimTargeting(App* app)
                   "Drag right for stronger braking near the target and less overshoot. Drag left for less braking and a more immediate response.");
         sliderInt("ai_confidence", "AI confidence", &s.confidenceThreshold, 10, 99,
                   "Drag right: stricter, fewer false targets. Drag left: more sensitive, but may accept noise.");
+        sliderFloat("stick_scale", "Stick response", &s.gamepadStickScale, 20.0f, 600.0f,
+                    "Gamepad only: aim error (px) at full right-stick deflection. Lower = twitchier stick.");
+        toggleRow("stick_invert", "Stick invert Y", "Gamepad only: flip vertical stick direction if the camera moves the wrong way.", &s.gamepadInvertY, pal.accent);
 
         gap(2.0f);
         divider();
@@ -1043,6 +1046,33 @@ void drawSetupInput(App* app)
 
     beginCard("card_driver");
     {
+        static std::string testDetail;
+        static const char* inputMethods[] = { "INTERCEPTION", "GAMEPAD", "PI MOUSE" };
+        int method = s.inputMethod == "gamepad" ? 1 : (s.inputMethod == "pimouse" ? 2 : 0);
+        if (select("input_method", &method, inputMethods, 3))
+        {
+            s.inputMethod = method == 2 ? "pimouse" : (method == 1 ? "gamepad" : "interception");
+            s.save(app->configPath);
+            std::string detail;
+            app->switchInputMethod(detail);
+            testDetail = detail;
+        }
+        mutedText("%s", method == 2 ? "Raspberry Pi real USB mouse over WiFi."
+                                    : (method == 1 ? "Virtual Xbox 360 pad — aim via right stick, with aim assist."
+                                                   : "Interception kernel driver."));
+        gap(3.0f);
+        {
+            const std::string live = app->input ? app->input->transport() : std::string{};
+            const std::string info = app->input ? app->input->detail() : std::string{};
+            if (!live.empty())
+                colorText(pal.success, "INPUT %s", live.c_str());
+            else if (!info.empty())
+                colorText(pal.warning, "%s", info.c_str());
+            else
+                mutedText("INPUT %s", app->input && app->input->isReady() ? "READY" : "OFFLINE");
+        }
+        gap(5.0f);
+
         const bool ready = app->interceptionReady();
 
         const ImVec2 start = ImGui::GetCursorScreenPos();
@@ -1061,7 +1091,6 @@ void drawSetupInput(App* app)
         if (button("driver_repair", "CHECK / REPAIR", ImVec2(half, 30.0f)))
             app->refreshInterceptionDriver(true); // explicit click: may show one UAC prompt
         ImGui::SameLine(0.0f, 7.0f);
-        static std::string testDetail;
         if (button("driver_test", "TEST +50PX", ImVec2(-1.0f, 30.0f)))
         {
             std::string detail;

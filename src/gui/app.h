@@ -9,6 +9,8 @@
 #include <d3d11.h>
 #include <filesystem>
 #include <memory>
+#include <mutex>
+#include <string>
 
 namespace ua
 {
@@ -65,6 +67,11 @@ public:
     bool interceptionReady();
     void refreshInterceptionDriver(bool allowInstall);
     bool testInterceptionMove(std::string& detail);
+    // Rebuilds the input back end from settings.inputMethod and re-points
+    // the live pipeline at it. Called by the UI method switch; pipeline is
+    // stopped for the swap so the aim thread never races it.
+    // Returns true when the new back end is ready.
+    bool switchInputMethod(std::string& detail);
 
 private:
     static LRESULT CALLBACK debugWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -103,6 +110,10 @@ private:
 
     bool m_swapChainDirty = false;
     bool m_restartRequested = false;
+
+    // Serializes pipeline stop/start/swap against restarts and the TEST
+    // button so threads never interleave them.
+    std::mutex m_pipelineMutex;
 
     HWND m_debugHwnd = nullptr;
     IDXGISwapChain* m_debugSwapChain = nullptr;

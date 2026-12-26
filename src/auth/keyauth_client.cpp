@@ -2,6 +2,7 @@
 #include "auth/sk_crypt.h"
 #include "core/logger.h"
 
+#ifdef UA_USE_KEYAUTH
 #include <auth.hpp>
 
 #include <algorithm>
@@ -128,3 +129,53 @@ bool KeyAuthClient::submitLicense(std::string license)
 }
 
 } // namespace ua
+
+#else // !UA_USE_KEYAUTH — no-auth flavor: local stub, same API.
+
+// The stub keeps the exact public API so App/Ui compile untouched; the
+// authentication gate (auth->authenticated()) simply passes through and the
+// UI walks straight from Loading to Main with no key prompt.
+
+namespace ua
+{
+
+KeyAuthClient::KeyAuthClient()
+{
+    m_state.store(State::Authenticated, std::memory_order_release);
+}
+
+KeyAuthClient::~KeyAuthClient()
+{
+    if (m_worker.joinable())
+        m_worker.join();
+}
+
+void KeyAuthClient::setState(State state, std::string message)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_messageMutex);
+        m_message = std::move(message);
+    }
+    m_state.store(state, std::memory_order_release);
+}
+
+std::string KeyAuthClient::message() const
+{
+    std::lock_guard<std::mutex> lock(m_messageMutex);
+    return m_message;
+}
+
+void KeyAuthClient::start()
+{
+    Logger::info("KeyAuth disabled in this build; local auth granted");
+    setState(State::Authenticated, "Personal build — no license required.");
+}
+
+bool KeyAuthClient::submitLicense(std::string)
+{
+    return false;
+}
+
+} // namespace ua
+
+#endif // UA_USE_KEYAUTH

@@ -1,0 +1,11 @@
+C:/Users/light/Desktop/universe/build-nokeyauth/CMakeFiles/ua_imgui.dir
+C:/Users/light/Desktop/universe/build-nokeyauth/CMakeFiles/ua_vigem.dir
+C:/Users/light/Desktop/universe/build-nokeyauth/CMakeFiles/UniverseAi.dir
+C:/Users/light/Desktop/universe/build-nokeyauth/CMakeFiles/aim_controller_smoke.dir
+C:/Users/light/Desktop/universe/build-nokeyauth/CMakeFiles/low_fov_smoke.dir
+C:/Users/light/Desktop/universe/build-nokeyauth/CMakeFiles/crosshair_smoke.dir
+C:/Users/light/Desktop/universe/build-nokeyauth/CMakeFiles/dist_check.dir
+C:/Users/light/Desktop/universe/build-nokeyauth/CMakeFiles/package_universe.dir
+C:/Users/light/Desktop/universe/build-nokeyauth/CMakeFiles/package_universe_zip.dir
+C:/Users/light/Desktop/universe/build-nokeyauth/CMakeFiles/edit_cache.dir
+C:/Users/light/Desktop/universe/build-nokeyauth/CMakeFiles/rebuild_cache.dir

@@ -1,0 +1,14 @@
+[Unit]
+Description=UAMouse USB HID daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/local/sbin/uamouse-gadget.sh
+ExecStart=/usr/bin/python3 /usr/local/sbin/uamouse.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

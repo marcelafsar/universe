@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 namespace ua
 {
 
@@ -20,6 +22,18 @@ public:
     virtual void clickLeft() = 0;
 
     virtual bool isReady() const = 0;
+
+    // Names the live transport for status lines ("" when not applicable).
+    virtual std::string transport() const { return {}; }
+
+    // Human-readable failure reason for status lines ("" when ready).
+    virtual std::string detail() const { return {}; }
+
+    // Diagnostic full-deflection hold (gamepad only; no-op otherwise).
+    virtual void holdTest(int /*ms*/) {}
+
+    // Device-domain self test, human-readable result ("" = unsupported).
+    virtual std::string selfTest() { return {}; }
 };
 
 } // namespace ua

@@ -96,8 +96,7 @@ nlohmann::json Settings::toJson() const
             {"dllHookingOptimizations", dllHookingOptimizations},
         }},
         {"aim", {
-            {"trackingEnabled", trackingEnabled},
-            {"holdToActivate", holdToActivate},
+            {"trackingEnabled", trackingEnabled},            {"holdToActivate", holdToActivate},
             {"holdKey", holdKey},
             {"holdVirtualKey", holdVirtualKey},
             {"fovSize", fovSize},
@@ -112,6 +111,11 @@ nlohmann::json Settings::toJson() const
             {"deadzone", deadzone},
             {"maxPixelsPerTick", maxPixelsPerTick},
             {"mouseSensitivityPercent", mouseSensitivityPercent},
+            {"inputMethod", inputMethod},
+            {"piHost", piHost},
+            {"piPort", piPort},
+            {"gamepadStickScale", gamepadStickScale},
+            {"gamepadInvertY", gamepadInvertY},
             {"triggerEnabled", triggerEnabled},
             {"triggerDelayMs", triggerDelayMs},
         }},
@@ -202,6 +206,19 @@ void Settings::fromJson(const nlohmann::json& j)
         if (a.contains("deadzone")) deadzone = a["deadzone"].get<float>();
         if (a.contains("maxPixelsPerTick")) maxPixelsPerTick = a["maxPixelsPerTick"].get<float>();
         if (a.contains("mouseSensitivityPercent")) mouseSensitivityPercent = a["mouseSensitivityPercent"].get<int>();
+        if (a.contains("inputMethod"))
+        {
+            inputMethod = a["inputMethod"].get<std::string>();
+            if (inputMethod == "fortnite" || inputMethod == "arduino")
+                inputMethod = "pimouse"; // bypass eras: same intent, new transport
+            if (inputMethod != "interception" && inputMethod != "gamepad" &&
+                inputMethod != "pimouse" && inputMethod != "sendinput")
+                inputMethod = "interception";
+        }
+        if (a.contains("piHost")) piHost = a["piHost"].get<std::string>();
+        if (a.contains("piPort")) piPort = a["piPort"].get<int>();
+        if (a.contains("gamepadStickScale")) gamepadStickScale = a["gamepadStickScale"].get<float>();
+        if (a.contains("gamepadInvertY")) gamepadInvertY = a["gamepadInvertY"].get<bool>();
         if (a.contains("triggerEnabled")) triggerEnabled = a["triggerEnabled"].get<bool>();
         if (a.contains("triggerDelayMs")) triggerDelayMs = a["triggerDelayMs"].get<int>();
     }
@@ -332,7 +349,19 @@ void Settings::fromJson(const nlohmann::json& j)
     aimOffsetY = std::clamp(aimOffsetY, -150, 150);
     maxPixelsPerTick = std::clamp(maxPixelsPerTick, 20.0f, 160.0f);
     deadzone = std::clamp(deadzone, 0.5f, 12.0f);
-    holdVirtualKey = std::clamp(holdVirtualKey, 1, 254);
+    gamepadStickScale = std::clamp(gamepadStickScale, 20.0f, 600.0f);
+    piPort = std::clamp(piPort, 0, 65535);
+    // Hold key: the string is the single source of truth. Older configs
+    // (and hand edits) disagree with the stored VK code, which silently
+    // disables hold-to-activate (the classic "lock-on does nothing").
+    if (holdKey == "ctrl") holdVirtualKey = 0x11;
+    else if (holdKey == "alt") holdVirtualKey = 0x12;
+    else if (holdKey == "middle") holdVirtualKey = 0x04;
+    else if (holdKey == "side4") holdVirtualKey = 0x05;
+    else if (holdKey == "side5") holdVirtualKey = 0x06;
+    else if (holdKey == "none") holdVirtualKey = 0;
+    else { holdKey = "shift"; holdVirtualKey = 0x10; }
+    holdVirtualKey = std::clamp(holdVirtualKey, 0, 254);
     fpsCap = std::clamp(fpsCap, 30, 1000);
     triggerDelayMs = std::clamp(triggerDelayMs, 0, 250);
     uiTheme = std::clamp(uiTheme, 0, 4);

@@ -44,10 +44,15 @@ struct Settings
     int aimZone = 1;                         // 0=head, 1=chest, 2=body
     int aimOffsetX = 0;                      // direct horizontal offset in capture pixels
     int aimOffsetY = 0;                      // direct vertical offset in capture pixels
-    float smoothing = 0.35f;                 // 0..1 exponential smoothing of output
+    float smoothing = 0.35f;                   // 0..1 exponential smoothing of output
     float deadzone = 1.5f;                   // px, stop when this close to target
     float maxPixelsPerTick = 120.0f;         // hard safety ceiling after response scaling
     int mouseSensitivityPercent = 100;       // linear multiplier for final move
+    std::string inputMethod = "interception"; // "pimouse" | "gamepad" | "interception" | "sendinput"
+    std::string piHost = "";                 // "" = try LAN conventions (raspberrypi.local, ...)
+    int piPort = 0;                          // 0 = default 7331
+    float gamepadStickScale = 120.0f;        // aim px error at full stick deflection
+    bool gamepadInvertY = true;              // screen Y grows down, stick Y grows up
     bool triggerEnabled = false;             // click only when a detection covers screen center
     int triggerDelayMs = 20;                 // center confirmation / repeat delay
 

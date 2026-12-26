@@ -80,6 +80,13 @@ private:
 
     LiveSettings liveSettings() const;
     bool holdKeyActive(const LiveSettings& settings) const;
+    // Tells the input back end to neutralize (matters for velocity-style
+    // back ends like the gamepad stick; mouse back ends ignore (0,0)).
+    void recenterStick()
+    {
+        if (m_input)
+            m_input->moveRelative(0, 0);
+    }
     int tickLegacy(const std::vector<Detection>& detections, int captureW, int captureH,
                    const LiveSettings& settings, float cx, float cy, float contextFov,
                    float confThreshold);
